@@ -256,18 +256,34 @@ describe('CUYARA CORE Release Multi-User Auth & Tenant Isolation', () => {
     assert.equal(ownWs.status, 'open');
     ownWs.ws.close();
 
-    // Isolated AI & Business Store tenant storage
-    const budiStoreUpdate = await apiReq(baseUrl, '/api/bot/store/profile', {
+    // Removed legacy Business Store & Business endpoints must stay unmounted (HTTP 404 for authenticated users)
+    const removedStoreUpdate = await apiReq(baseUrl, '/api/bot/store/profile', {
       method: 'PUT',
       token: budiToken,
       body: { storeName: 'Warung Rahasia Budi' },
     });
-    assert.equal(budiStoreUpdate.status, 200);
+    assert.equal(removedStoreUpdate.status, 404);
 
-    const sitiStoreRead = await apiReq(baseUrl, '/api/bot/store', { token: sitiToken });
-    assert.equal(sitiStoreRead.status, 200);
-    const sitiProfile = sitiStoreRead.json.profile as { storeName?: string };
-    assert.notEqual(sitiProfile.storeName, 'Warung Rahasia Budi');
+    const removedStoreRead = await apiReq(baseUrl, '/api/bot/store', { token: sitiToken });
+    assert.equal(removedStoreRead.status, 404);
+
+    const removedBusinessRead = await apiReq(baseUrl, '/api/business/snapshot', { token: sitiToken });
+    assert.equal(removedBusinessRead.status, 404);
+
+    // Cross-tenant Studio conversation access blocked (HTTP 403) while own bot succeeds (HTTP 200)
+    const crossStudioRead = await apiReq(
+      baseUrl,
+      `/api/bot/studio/conversations?botId=${encodeURIComponent(sitiBotId)}`,
+      { token: budiToken }
+    );
+    assert.equal(crossStudioRead.status, 403);
+
+    const ownStudioRead = await apiReq(
+      baseUrl,
+      `/api/bot/studio/conversations?botId=${encodeURIComponent(budiBotId)}`,
+      { token: budiToken }
+    );
+    assert.equal(ownStudioRead.status, 200);
 
     const budiAiUpdate = await apiReq(baseUrl, '/api/bot/ai/settings', {
       method: 'PUT',
