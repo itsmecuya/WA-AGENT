@@ -275012,6 +275012,27 @@ var RVO_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1e3;
 function isRvoCommand(commandName) {
   return RVO_COMMAND_ALIAS_SET.has(String(commandName ?? "").trim().toLowerCase());
 }
+function deriveRvoDiagnosticStatus(result) {
+  if (result.ok && result.status === "SENT") return "SUCCESS";
+  switch (result.status) {
+    case "DISABLED":
+      return "PRIVACY_RESTRICTED";
+    case "NO_REPLY":
+      return "MESSAGE_NOT_FOUND";
+    case "INCOMPLETE_PAYLOAD":
+      return "PAYLOAD_INCOMPLETE";
+    case "NOT_FOUND":
+      return result.cacheMissReason === "NOT_IN_CACHE" || result.cacheMissReason === "EXPIRED" ? "CACHE_MISS" : "MEDIA_UNAVAILABLE";
+    case "NOT_VIEW_ONCE":
+    case "UNSUPPORTED_MEDIA":
+      return "UNSUPPORTED_MEDIA";
+    case "DOWNLOAD_FAILED":
+    case "SEND_FAILED":
+      return "DOWNLOAD_FAILED";
+    default:
+      return "MEDIA_UNAVAILABLE";
+  }
+}
 var VIEW_ONCE_WRAPPER_KEYS = [
   "viewOnceMessage",
   "viewOnceMessageV2",
@@ -275291,6 +275312,13 @@ function isSenderCompatible(indexedSenderJid, replyParticipant) {
   return a2 === b;
 }
 async function executeRvoCommand(deps) {
+  const result = await executeRvoCommandCore(deps);
+  return {
+    ...result,
+    diagnosticStatus: result.diagnosticStatus ?? deriveRvoDiagnosticStatus(result)
+  };
+}
+async function executeRvoCommandCore(deps) {
   const {
     botId,
     sock,
@@ -343766,6 +343794,27 @@ var StudioArchiveStore = class {
   /** Registers a default media downloader (bound by runtime without exposing WASocket). */
   setDefaultMediaDownloader(fn) {
     this.defaultMediaDownloader = fn;
+    if (!fn || this.disposed) return;
+    for (const job of this.pendingQueue) {
+      job.downloader = fn;
+    }
+    for (const [recordId, cached] of this.recentDownloadableMessages.entries()) {
+      const rec = this.messagesById.get(recordId);
+      if (!rec || rec.isViewOnce || rec.mediaDownloadStatus !== "QUEUED") continue;
+      if (this.inFlightDownloads.has(recordId)) continue;
+      if (this.pendingQueue.some((j) => j.recordId === recordId)) continue;
+      this.pendingQueue.push({
+        recordId,
+        chatId: rec.chatId,
+        messageId: rec.messageId,
+        msg: cached.msg,
+        downloader: fn,
+        declaredMime: cached.declaredMime,
+        fileName: cached.fileName,
+        kind: cached.kind
+      });
+    }
+    this.pumpDownloadQueue();
   }
   /** Wait until all currently queued/active normal-media downloads finish (useful in tests). */
   async waitForPendingMediaDownloads(timeoutMs = 1e4) {
@@ -344336,6 +344385,13 @@ var StudioArchiveStore = class {
     }
     if (this.resolveMediaAvailability(rec) === "AVAILABLE") {
       return { ok: true, status: "ALREADY_AVAILABLE" };
+    }
+    if (rec.mediaDownloadStatus === "RETENTION_REMOVED") {
+      return {
+        ok: false,
+        status: "UNAVAILABLE",
+        reason: "Media sudah dibersihkan sesuai kebijakan retensi."
+      };
     }
     if (rec.isViewOnce) {
       return {
@@ -352368,7 +352424,7 @@ Total: *${latest.confirmations.length}* orang`
           async (meta) => {
             if (meta.signal.aborted || this.runtimeShuttingDown) return;
             const execStartMs = Date.now();
-            await this.withPresenceGuard(
+            const rvoResult = await this.withPresenceGuard(
               sock,
               remoteJid,
               "composing",
@@ -352400,10 +352456,13 @@ Total: *${latest.confirmations.length}* orang`
               execStartMs,
               meta.queueDelayMs
             );
+            const diag = rvoResult.diagnosticStatus ?? (rvoResult.ok ? "SUCCESS" : "MEDIA_UNAVAILABLE");
+            const logSeverity = rvoResult.ok ? "INFO" : diag === "DOWNLOAD_FAILED" ? "ERROR" : "WARN";
+            const logOutcome = rvoResult.ok ? "berhasil" : "gagal";
             this.logger.push(
-              "INFO",
+              logSeverity,
               "COMMAND",
-              `Perintah RVO ${cmdPrefix}${cmdName} selesai [queue=${t3.queueDelayMs}ms, exec=${t3.execMs}ms, total=${t3.totalMs}ms].`
+              `Perintah RVO ${cmdPrefix}${cmdName} ${logOutcome} [diagnostic=${diag}, status=${rvoResult.status}, source=${rvoResult.resolvedFrom ?? "NONE"}, cacheReason=${rvoResult.cacheMissReason ?? "NA"}, queue=${t3.queueDelayMs}ms, exec=${t3.execMs}ms, total=${t3.totalMs}ms].`
             );
           },
           {

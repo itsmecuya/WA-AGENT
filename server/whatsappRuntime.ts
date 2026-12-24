@@ -8760,7 +8760,7 @@ export class WhatsAppBotRuntime {
             async (meta) => {
               if (meta.signal.aborted || this.runtimeShuttingDown) return;
               const execStartMs = Date.now();
-              await this.withPresenceGuard(sock, remoteJid, 'composing', useTyping, () =>
+              const rvoResult = await this.withPresenceGuard(sock, remoteJid, 'composing', useTyping, () =>
                 executeRvoCommand({
                   botId: this.botId,
                   sock,
@@ -8788,10 +8788,17 @@ export class WhatsAppBotRuntime {
                 execStartMs,
                 meta.queueDelayMs
               );
+              const diag = rvoResult.diagnosticStatus ?? (rvoResult.ok ? 'SUCCESS' : 'MEDIA_UNAVAILABLE');
+              const logSeverity = rvoResult.ok
+                ? 'INFO'
+                : diag === 'DOWNLOAD_FAILED'
+                  ? 'ERROR'
+                  : 'WARN';
+              const logOutcome = rvoResult.ok ? 'berhasil' : 'gagal';
               this.logger.push(
-                'INFO',
+                logSeverity,
                 'COMMAND',
-                `Perintah RVO ${cmdPrefix}${cmdName} selesai [queue=${t.queueDelayMs}ms, exec=${t.execMs}ms, total=${t.totalMs}ms].`
+                `Perintah RVO ${cmdPrefix}${cmdName} ${logOutcome} [diagnostic=${diag}, status=${rvoResult.status}, source=${rvoResult.resolvedFrom ?? 'NONE'}, cacheReason=${rvoResult.cacheMissReason ?? 'NA'}, queue=${t.queueDelayMs}ms, exec=${t.execMs}ms, total=${t.totalMs}ms].`
               );
             },
             {

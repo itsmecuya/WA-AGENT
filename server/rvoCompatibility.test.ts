@@ -179,6 +179,7 @@ test('RVO recovers same-chat LID <-> PN remoteJidAlt cache entry while blocking 
     assert.equal(res.ok, true);
     assert.equal(res.status, 'SENT');
     assert.equal(res.outcomeCode, 'SUCCESS');
+    assert.equal(res.diagnosticStatus, 'SUCCESS');
     assert.equal(res.resolvedFrom, 'MESSAGE_CACHE');
     assert.equal(res.hasCaption, true);
     assert.equal(h.sent[0]?.payload.caption, 'Halo LID ke PN');
@@ -227,6 +228,7 @@ test('RVO reports honest canonical outcomeCode and cacheMissReason without leaki
     assert.equal(incompleteRes.ok, false);
     assert.equal(incompleteRes.status, 'INCOMPLETE_PAYLOAD');
     assert.equal(incompleteRes.outcomeCode, 'INCOMPLETE_PAYLOAD');
+    assert.equal(incompleteRes.diagnosticStatus, 'PAYLOAD_INCOMPLETE');
     assert.equal(incompleteRes.cacheMissReason, 'NOT_IN_CACHE');
     assert.ok(incompleteRes.replyText?.toLowerCase().includes('payload'));
 
@@ -251,6 +253,7 @@ test('RVO reports honest canonical outcomeCode and cacheMissReason without leaki
     });
     assert.equal(disabledRes.status, 'DISABLED');
     assert.equal(disabledRes.outcomeCode, 'PRIVACY_RESTRICTED');
+    assert.equal(disabledRes.diagnosticStatus, 'PRIVACY_RESTRICTED');
 
     // 3. No reply -> INVALID_REPLY_CONTEXT
     h.configManager.update({ viewOnce: true });
@@ -273,6 +276,7 @@ test('RVO reports honest canonical outcomeCode and cacheMissReason without leaki
     });
     assert.equal(noReplyRes.status, 'NO_REPLY');
     assert.equal(noReplyRes.outcomeCode, 'INVALID_REPLY_CONTEXT');
+    assert.equal(noReplyRes.diagnosticStatus, 'MESSAGE_NOT_FOUND');
 
     // 4. Verify logs never leak raw mediaKey strings
     const logsText = JSON.stringify(h.logger.getAll());

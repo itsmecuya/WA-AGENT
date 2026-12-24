@@ -895,6 +895,29 @@ export class StudioArchiveStore {
   /** Registers a default media downloader (bound by runtime without exposing WASocket). */
   setDefaultMediaDownloader(fn: StudioMediaDownloadFn | null): void {
     this.defaultMediaDownloader = fn;
+    if (!fn || this.disposed) return;
+    // Re-bind any waiting jobs to the fresh socket downloader after reconnect.
+    for (const job of this.pendingQueue) {
+      job.downloader = fn;
+    }
+    // Resume any normal-media records still marked QUEUED in memory.
+    for (const [recordId, cached] of this.recentDownloadableMessages.entries()) {
+      const rec = this.messagesById.get(recordId);
+      if (!rec || rec.isViewOnce || rec.mediaDownloadStatus !== 'QUEUED') continue;
+      if (this.inFlightDownloads.has(recordId)) continue;
+      if (this.pendingQueue.some((j) => j.recordId === recordId)) continue;
+      this.pendingQueue.push({
+        recordId,
+        chatId: rec.chatId,
+        messageId: rec.messageId,
+        msg: cached.msg,
+        downloader: fn,
+        declaredMime: cached.declaredMime,
+        fileName: cached.fileName,
+        kind: cached.kind,
+      });
+    }
+    this.pumpDownloadQueue();
   }
 
   /** Wait until all currently queued/active normal-media downloads finish (useful in tests). */
@@ -1623,6 +1646,13 @@ export class StudioArchiveStore {
     }
     if (this.resolveMediaAvailability(rec) === 'AVAILABLE') {
       return { ok: true, status: 'ALREADY_AVAILABLE' };
+    }
+    if (rec.mediaDownloadStatus === 'RETENTION_REMOVED') {
+      return {
+        ok: false,
+        status: 'UNAVAILABLE',
+        reason: 'Media sudah dibersihkan sesuai kebijakan retensi.',
+      };
     }
     if (rec.isViewOnce) {
       return {

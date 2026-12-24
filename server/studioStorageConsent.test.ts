@@ -334,3 +334,51 @@ test('Retention limits NEVER auto-delete message records or media files', async 
     h.cleanup();
   }
 });
+
+test('Reconnect downloader resume processes QUEUED normal media and RETENTION_REMOVED blocks retry', async () => {
+  const h = createConsentHarness(50_000);
+  try {
+    const chatId = '628555000999@s.whatsapp.net';
+    const png = buildRealPng(2_200, 0x77);
+    const msg: WAMessage = {
+      key: { remoteJid: chatId, id: 'RECONN_IMG_1', fromMe: false },
+      pushName: 'Tama',
+      messageTimestamp: NOW_SEC + 20,
+      message: {
+        imageMessage: {
+          mimetype: 'image/png',
+          caption: 'Gambar saat reconnect',
+          mediaKey: new Uint8Array([3, 3, 3]),
+        },
+      },
+    };
+
+    // Archived while socket is disconnected (no default downloader yet -> stays QUEUED)
+    const archived = h.store.archiveMessage(msg);
+    assert.ok(archived);
+    assert.equal(archived.mediaDownloadStatus, 'QUEUED');
+
+    // Reconnect registers fresh downloader -> queued media resumes automatically
+    let dlCalls = 0;
+    h.store.setDefaultMediaDownloader(async () => {
+      dlCalls += 1;
+      return png;
+    });
+    await h.store.waitForPendingMediaDownloads();
+    assert.equal(dlCalls, 1);
+
+    const saved = h.store.getMessages(chatId).messages[0];
+    assert.equal(saved.mediaAvailability, 'AVAILABLE');
+    assert.equal(saved.mediaDownloadStatus, 'SAVED');
+
+    // After user approves retention deletion, retryMediaDownload MUST refuse to silently re-fetch it
+    const approve = h.store.approveMediaCleanup({ recordIds: [saved.id] });
+    assert.equal(approve.ok, true);
+    const retryRes = h.store.retryMediaDownload(saved.id, async () => png);
+    assert.equal(retryRes.ok, false);
+    assert.equal(retryRes.status, 'UNAVAILABLE');
+    assert.equal(dlCalls, 1);
+  } finally {
+    h.cleanup();
+  }
+});

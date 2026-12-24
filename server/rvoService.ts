@@ -71,6 +71,16 @@ export type RvoCanonicalOutcomeCode =
   | 'DOWNLOAD_FAILED'
   | 'PRIVACY_RESTRICTED';
 
+export type RvoDiagnosticStatus =
+  | 'SUCCESS'
+  | 'MESSAGE_NOT_FOUND'
+  | 'CACHE_MISS'
+  | 'PAYLOAD_INCOMPLETE'
+  | 'MEDIA_UNAVAILABLE'
+  | 'DOWNLOAD_FAILED'
+  | 'UNSUPPORTED_MEDIA'
+  | 'PRIVACY_RESTRICTED';
+
 export interface RvoExecutionResult {
   ok: boolean;
   status:
@@ -86,6 +96,7 @@ export interface RvoExecutionResult {
     | 'DUPLICATE_IN_FLIGHT'
     | 'INVALID_CONTEXT';
   outcomeCode?: RvoCanonicalOutcomeCode;
+  diagnosticStatus?: RvoDiagnosticStatus;
   cacheMissReason?: 'HIT' | 'NOT_IN_CACHE' | 'EXPIRED' | 'NO_MEDIA_PAYLOAD' | 'JID_MISMATCH' | 'RESTART_NO_MEDIA_PAYLOAD';
   fromCache?: boolean;
   resolvedFrom?: 'MEDIA_INDEX' | 'MESSAGE_CACHE' | 'QUOTED_PAYLOAD';
@@ -93,6 +104,30 @@ export interface RvoExecutionResult {
   hasCaption?: boolean;
   sentMessageId?: string;
   replyText?: string;
+}
+
+export function deriveRvoDiagnosticStatus(result: RvoExecutionResult): RvoDiagnosticStatus {
+  if (result.ok && result.status === 'SENT') return 'SUCCESS';
+  switch (result.status) {
+    case 'DISABLED':
+      return 'PRIVACY_RESTRICTED';
+    case 'NO_REPLY':
+      return 'MESSAGE_NOT_FOUND';
+    case 'INCOMPLETE_PAYLOAD':
+      return 'PAYLOAD_INCOMPLETE';
+    case 'NOT_FOUND':
+      return result.cacheMissReason === 'NOT_IN_CACHE' || result.cacheMissReason === 'EXPIRED'
+        ? 'CACHE_MISS'
+        : 'MEDIA_UNAVAILABLE';
+    case 'NOT_VIEW_ONCE':
+    case 'UNSUPPORTED_MEDIA':
+      return 'UNSUPPORTED_MEDIA';
+    case 'DOWNLOAD_FAILED':
+    case 'SEND_FAILED':
+      return 'DOWNLOAD_FAILED';
+    default:
+      return 'MEDIA_UNAVAILABLE';
+  }
 }
 
 export interface RvoExecutionDeps {
@@ -504,6 +539,14 @@ function isSenderCompatible(
  * .rvo, .vv, .vo, .viewonce, .readviewonce, .rvv
  */
 export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExecutionResult> {
+  const result = await executeRvoCommandCore(deps);
+  return {
+    ...result,
+    diagnosticStatus: result.diagnosticStatus ?? deriveRvoDiagnosticStatus(result),
+  };
+}
+
+async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecutionResult> {
   const {
     botId,
     sock,
