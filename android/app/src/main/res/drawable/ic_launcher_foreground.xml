@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer hexagon badge centered in 66dp safe zone -->
+    <path
+        android:fillColor="#0B121E"
+        android:pathData="M54,24L79,38.5L79,69.5L54,84L29,69.5L29,38.5Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#10B981" />
+    <!-- Stylized C emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M65,43.5A14.5,14.5 0 1,0 65,64.5"
+        android:strokeWidth="6.2"
+        android:strokeColor="#F1F5F9"
+        android:strokeLineCap="round" />
+    <!-- Emerald node dot -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M64,54m-4.5,0a4.5,4.5 0 1,0 9,0a4.5,4.5 0 1,0 -9,0" />
+</vector>

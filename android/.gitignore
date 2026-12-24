@@ -1,0 +1,15 @@
+.gradle/
+local.properties
+keystore.properties
+debug-keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+app/build/
+build/
+.idea/
+*.iml

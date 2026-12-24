@@ -1,0 +1,15 @@
+{
+  "id": "example-greeter",
+  "name": "Example Greeter Plugin",
+  "version": "1.0.0",
+  "description": "Plugin contoh resmi CUYARA Core dengan command #halo dan isolated per-plugin config.json.",
+  "developer": "CUYARA Ecosystem",
+  "category": "CUSTOM",
+  "icon": "Sparkles",
+  "minCuyaraVersion": "1.0.0",
+  "dependencies": [],
+  "commands": ["halo"],
+  "permissions": ["commands:register", "logs:write", "storage:plugin"],
+  "entry": "index.js",
+  "requiresRestart": false
+}

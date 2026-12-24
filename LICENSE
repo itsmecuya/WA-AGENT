@@ -1,0 +1,132 @@
+CUYARA CORE PROPRIETARY LICENSE (CCPL) — VERSION 1.0
+Effective Year: 2026
+Copyright © 2026 SURYA ALFARIZKY (@ITSME.CUYA). All rights reserved.
+
+Created and Founded by SURYA ALFARIZKY (@ITSME.CUYA)
+Official Developer Identity : SURYA ALFARIZKY (@ITSME.CUYA)
+Official Application ID     : com.cuyara.core
+Official Source Repository  : https://github.com/itsmecuya/SC-CUYARA-Core
+Official Release Repository : https://github.com/itsmecuya/CUYARA-Core
+Official Developer Hub      : https://itsmecuya.vercel.app/
+
+================================================================================
+PART A — PUBLIC AVAILABILITY IS NOT FREE OR OPEN-SOURCE PERMISSION
+================================================================================
+The source code, builds, binaries, assets, documentation, or releases of
+CUYARA Core may be hosted or made viewable in a public repository or website
+for inspection, transparency, official binary distribution, and authorized
+collaboration.
+
+PUBLIC VISIBILITY DOES NOT CONSTITUTE OPEN-SOURCE LICENSING, PUBLIC DOMAIN
+DEDICATION, OR AN IMPLIED GRANT OF RIGHTS.
+
+CUYARA Core is proprietary software owned exclusively by SURYA ALFARIZKY
+(@ITSME.CUYA). No license, title, or right to use, copy, modify, publish,
+redistribute, sublicense, monetize, or build derivative works is granted except
+as expressly stated in this License or in a separate written agreement signed
+by SURYA ALFARIZKY (@ITSME.CUYA).
+
+================================================================================
+PART B — SCOPE OF COVERED WORK ("THE SOFTWARE")
+================================================================================
+This License governs all original components of CUYARA Core created by or for
+SURYA ALFARIZKY (@ITSME.CUYA), including without limitation:
+1. Android native Kotlin/Java host sources, Gradle build scripts, manifests,
+   ProGuard/R8 configurations, WebView bridges, and compiled APK/AAB artifacts;
+2. Embedded Node.js / Express backend services, WhatsApp Baileys orchestration,
+   session resilience/recovery modules, Business Center & POS/printer engines,
+   and remote tunnel/relay implementations;
+3. React / TypeScript / Tailwind CSS frontend console, Obsidian Emerald Core
+   visual design assets, SVG banners, icons, screenshots, and UI components;
+4. Official bundled plugins, plugin host contracts, automation workflow schemas,
+   migration tools, configuration formats, build scripts, CI/CD workflows, and
+   technical or end-user documentation.
+
+Third-party open-source libraries, fonts, and SDKs remain subject to their
+respective upstream licenses listed in the NOTICE file.
+
+================================================================================
+PART C — PERMITTED VIEWING & PERSONAL EVALUATION BOUNDARY
+================================================================================
+1. Viewing & Official Binary Use: Unless prohibited by local law or revoked by
+   the Licensor, You may view the public repository on GitHub and download
+   unmodified official binary releases distributed directly through
+   https://github.com/itsmecuya/CUYARA-Core/releases for personal,
+   non-commercial evaluation strictly in accordance with documentation, platform
+   terms, and applicable law.
+2. Forking for Authorized Contribution Only: Platform-level repository forks
+   used solely to prepare pull requests submitted directly back to the official
+   repository do not grant rights to distribute modified binaries, host
+   competing deployments, or rebrand CUYARA Core.
+3. All other rights are strictly reserved by SURYA ALFARIZKY (@ITSME.CUYA).
+
+================================================================================
+PART D — STRICTLY PROHIBITED ACTS WITHOUT PRIOR WRITTEN PERMISSION
+================================================================================
+Without explicit prior written authorization from SURYA ALFARIZKY (@ITSME.CUYA),
+You MUST NOT, directly or indirectly:
+1. Copy, reproduce, or mirror CUYARA Core source code or builds for external
+   distribution or third-party repositories/app stores;
+2. Modify, adapt, translate, reverse-engineer (beyond rights non-waivable by
+   mandatory law), decompile, or create derivative works from CUYARA Core;
+3. Publish, distribute, upload, host as a SaaS/managed service, or share
+   modified APKs, modified source bundles, or unofficial forks;
+4. Remove, obscure, alter, or falsify copyright notices, developer identity
+   (@ITSME.CUYA / SURYA ALFARIZKY), attribution headers, LICENSE, or NOTICE;
+5. Rebrand, white-label, clone, or represent CUYARA Core (in whole or in part)
+   as Your own product or another third-party brand;
+6. Commercialize, sell, resell, rent, lease, sublicense, bundle in paid
+   packages, or charge access fees for CUYARA Core or derivative works;
+7. Bypass or weaken authentication, Owner PIN/Keystore protections, signature
+   verification, RBAC scope boundaries, or official update verification.
+
+================================================================================
+PART E — AI TOOLS, THIRD-PARTY APIS & USER OUTPUT RESPONSIBILITY
+================================================================================
+1. Optional Third-Party AI Providers: CUYARA Core may allow users to supply
+   their own API keys for external AI providers (such as Google Gemini or custom
+   OpenAI-compatible endpoints). This License does NOT grant any license, quota,
+   warranty, or authority over third-party AI models, services, or APIs; users
+   must comply with each external provider's separate terms of service.
+2. User Responsibility for AI Outputs & Messaging Compliance: Outputs generated
+   via external AI integrations, automated workflows, WhatsApp messages, POS
+   receipts, or custom plugins are configured and triggered solely by the user.
+   SURYA ALFARIZKY (@ITSME.CUYA) claims no ownership over user-created business
+   data or lawful user outputs, and bears no liability for spam, policy
+   violations, or unauthorized messaging conducted by users.
+
+================================================================================
+PART F — THIRD-PARTY OPEN-SOURCE COMPONENTS
+================================================================================
+CUYARA Core incorporates unmodified third-party open-source packages, fonts, and
+native Android libraries governed by their own licenses (such as MIT, Apache-2.0,
+ISC, BSD, LGPL, SIL OFL / Bitstream Vera, and Liberation licenses). Complete
+third-party copyright and license notices are documented in /NOTICE. Nothing in
+this License restricts rights granted to You directly by upstream open-source
+authors solely for those standalone third-party components in isolation.
+
+================================================================================
+PART G — DISCLAIMER OF WARRANTIES, LIMITATION OF LIABILITY & TERMINATION
+================================================================================
+1. DISCLAIMER OF WARRANTY: TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW,
+   CUYARA CORE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+   KIND, EXPRESS OR IMPLIED, INCLUDING WITHOUT LIMITATION WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, OR
+   UNINTERRUPTED COMPATIBILITY WITH THIRD-PARTY PLATFORMS OR WHATSAPP SERVICES.
+2. LIMITATION OF LIABILITY: TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT
+   SHALL SURYA ALFARIZKY (@ITSME.CUYA) BE LIABLE FOR ANY INDIRECT, INCIDENTAL,
+   SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, LOSS OF PROFITS, LOSS OF DATA,
+   ACCOUNT SUSPENSION, OR BUSINESS INTERRUPTION ARISING OUT OF USE OR INABILITY
+   TO USE THE SOFTWARE.
+3. TERMINATION: Any breach of Part C or Part D automatically terminates all
+   permissions under this License. Upon termination, You must immediately cease
+   use and destroy all unauthorized copies in Your possession.
+
+--------------------------------------------------------------------------------
+LEGAL REVIEW NOTICE:
+This custom proprietary license text is drafted for repository governance and
+ownership clarity. Formal legal enforcement across specific jurisdictions should
+be reviewed by qualified legal counsel.
+
+Written Licensing & Commercial Inquiries:
+SURYA ALFARIZKY (@ITSME.CUYA) — https://itsmecuya.vercel.app/

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 280" width="1160" height="280" role="img" aria-label="CUYARA Core Quick Start Flow">
+  <defs>
+    <linearGradient id="qsBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="100%" stop-color="#0E1523"/>
+    </linearGradient>
+    <linearGradient id="qsAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1160" height="280" rx="20" fill="url(#qsBg)" stroke="#1E293B" stroke-width="2"/>
+  <text x="36" y="42" font-family="'Consolas', monospace" font-size="12" font-weight="700" letter-spacing="1.4" fill="#34D399">ALUR MULAI CEPAT · 4 LANGKAH MUDAH UNTUK PEMULA</text>
+
+  <!-- Step 1 -->
+  <g transform="translate(36,68)">
+    <rect width="246" height="176" rx="16" fill="#131D2E" stroke="#10B981" stroke-opacity="0.5"/>
+    <circle cx="34" cy="36" r="16" fill="#10B981"/>
+    <text x="34" y="41" text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="800" fill="#070B12">1</text>
+    <text x="62" y="41" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Unduh &amp; Pasang APK</text>
+    <text x="20" y="76" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Ambil APK resmi dari menu</text>
+    <text x="20" y="96" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Releases GitHub, cek SHA-256,</text>
+    <text x="20" y="116" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">lalu pasang di Android 8+.</text>
+    <text x="20" y="152" font-family="'Consolas', monospace" font-size="11" fill="#34D399">com.cuyara.core · arm64-v8a</text>
+  </g>
+
+  <path d="M292 156 L316 156" stroke="url(#qsAccent)" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(324,68)">
+    <rect width="246" height="176" rx="16" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.5"/>
+    <circle cx="34" cy="36" r="16" fill="#06B6D4"/>
+    <text x="34" y="41" text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="800" fill="#070B12">2</text>
+    <text x="62" y="41" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Atur Izin Latar</text>
+    <text x="20" y="76" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Aktifkan notifikasi, matikan</text>
+    <text x="20" y="96" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">pembatasan baterai, &amp; beri</text>
+    <text x="20" y="116" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Autostart agar layanan awet.</text>
+    <text x="20" y="152" font-family="'Consolas', monospace" font-size="11" fill="#22D3EE">Panduan Izin Otomatis di UI</text>
+  </g>
+
+  <path d="M580 156 L604 156" stroke="url(#qsAccent)" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(612,68)">
+    <rect width="246" height="176" rx="16" fill="#131D2E" stroke="#10B981" stroke-opacity="0.5"/>
+    <circle cx="34" cy="36" r="16" fill="#10B981"/>
+    <text x="34" y="41" text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="800" fill="#070B12">3</text>
+    <text x="62" y="41" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Pairing WhatsApp</text>
+    <text x="20" y="76" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Pilih pindai QR Code atau</text>
+    <text x="20" y="96" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Pairing Code 8-digit lewat</text>
+    <text x="20" y="116" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Perangkat Tertaut WhatsApp.</text>
+    <text x="20" y="152" font-family="'Consolas', monospace" font-size="11" fill="#34D399">Sesi Terisolasi Lokal</text>
+  </g>
+
+  <path d="M868 156 L892 156" stroke="url(#qsAccent)" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(900,68)">
+    <rect width="224" height="176" rx="16" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.5"/>
+    <circle cx="34" cy="36" r="16" fill="#06B6D4"/>
+    <text x="34" y="41" text-anchor="middle" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="800" fill="#070B12">4</text>
+    <text x="62" y="41" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Jalankan &amp; Kelola</text>
+    <text x="20" y="76" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">Tekan Start Bot, atur fitur</text>
+    <text x="20" y="96" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">otomasi, buka POS toko, &amp;</text>
+    <text x="20" y="116" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">cetak struk ke printer Anda.</text>
+    <text x="20" y="152" font-family="'Consolas', monospace" font-size="11" fill="#22D3EE">Siap Pakai Sehari-hari</text>
+  </g>
+</svg>

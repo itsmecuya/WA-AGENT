@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 260" width="1120" height="260" role="img" aria-label="WhatsApp Automation and Resilience Showcase">
+  <defs>
+    <linearGradient id="featWaBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="100%" stop-color="#0E1523"/>
+    </linearGradient>
+    <linearGradient id="featWaGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1120" height="260" rx="18" fill="url(#featWaBg)" stroke="#1E293B" stroke-width="2"/>
+  <rect x="0" y="0" width="6" height="260" rx="3" fill="url(#featWaGlow)"/>
+
+  <text x="36" y="44" font-family="'Consolas', monospace" font-size="12" font-weight="700" fill="#34D399">MODUL 01 · WHATSAPP AUTOMATION, MULTI-BOT &amp; VISUAL STUDIO</text>
+  <text x="36" y="76" font-family="'Segoe UI', sans-serif" font-size="24" font-weight="800" fill="#F8FAFC">Otomasi Status, Grup, &amp; Alur Kerja Tanpa Ribet</text>
+
+  <g transform="translate(36,102)">
+    <rect width="244" height="126" rx="14" fill="#131D2E" stroke="#10B981" stroke-opacity="0.45"/>
+    <text x="18" y="34" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#34D399">Status &amp; Media Saver</text>
+    <text x="18" y="60" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">Auto-Read &amp; Auto-Like Story,</text>
+    <text x="18" y="80" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">simpan View-Once, Anti-Delete,</text>
+    <text x="18" y="100" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">&amp; Anti-Edit pesan otomatis.</text>
+  </g>
+
+  <g transform="translate(298,102)">
+    <rect width="244" height="126" rx="14" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.45"/>
+    <text x="18" y="34" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#22D3EE">34 Fitur Smart Grup</text>
+    <text x="18" y="60" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">Anti-link, anti-toxic, welcome,</text>
+    <text x="18" y="80" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">peringatan otomatis, polling,</text>
+    <text x="18" y="100" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">&amp; auto-kick tag story grup.</text>
+  </g>
+
+  <g transform="translate(560,102)">
+    <rect width="250" height="126" rx="14" fill="#131D2E" stroke="#10B981" stroke-opacity="0.45"/>
+    <text x="18" y="34" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#34D399">Visual Automation Studio</text>
+    <text x="18" y="60" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">Kondisional IF / ELSE-IF / ELSE,</text>
+    <text x="18" y="80" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">jadwal pesan (#jadwal), forwarding</text>
+    <text x="18" y="100" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">multi-tujuan, &amp; mode AFK.</text>
+  </g>
+
+  <g transform="translate(828,102)">
+    <rect width="256" height="126" rx="14" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.45"/>
+    <text x="18" y="34" font-family="'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#22D3EE">Ketahanan Sesi &amp; Multi-Bot</text>
+    <text x="18" y="60" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">Isolasi multi-akun, cadangan sesi</text>
+    <text x="18" y="80" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">otomatis, &amp; kontrol status</text>
+    <text x="18" y="100" font-family="'Segoe UI', sans-serif" font-size="12" fill="#CBD5E1">jaringan terpadu (diuji di HP).</text>
+  </g>
+</svg>

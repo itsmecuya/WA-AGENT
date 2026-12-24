@@ -1,0 +1,227 @@
+name: CUYARA Core CI & Debug Build
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  backend-and-frontend:
+    name: Web Build, Tests & Asset Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install media tools (ffmpeg & imagemagick)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick fonts-dejavu-core
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Bun (single authoritative lockfile)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies (frozen bun.lock)
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Build Vite frontend
+        env:
+          VITE_BACKEND_URL: ${{ vars.CUYARA_BACKEND_URL }}
+        run: npm run build
+
+      - name: Package Android assets (project.zip, bot-runtime & web/)
+        run: npm run bundle:android-assets
+
+      - name: Run unit and runtime tests
+        run: npx tsx --test --test-concurrency=1 src/core/*.test.ts server/*.test.ts
+
+      - name: Verify bundled runtime assets & fail if any signing secrets leaked (pre-upload)
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/assets/bot-runtime/server-bundle.cjs
+          test -s android/app/src/main/assets/bot-runtime/build-stamp.json
+          test -s android/app/src/main/assets/web/index.html
+          LEAKED=$(find android/app/src/main/assets -type f \( -iname "*.jks" -o -iname "*.keystore" -o -iname "*.p12" -o -iname "*.pfx" -o -iname "*.pem" -o -iname "*.key" -o -iname "*.pk8" -o -iname "*.mobileprovision" -o -iname "*keystore.properties*" -o -iname "*signing.properties*" -o -iname "local.properties" -o \( -iname ".env*" ! -iname ".env.example" \) \) || true)
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Signing/secret file(s) leaked into Android assets before upload:"
+            printf '%s\n' "$LEAKED"
+            exit 1
+          fi
+
+      - name: Upload bundled assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuyara-core-web-and-project-zip
+          retention-days: 1
+          path: |
+            android/app/src/main/assets/bot-runtime/
+            android/app/src/main/assets/web/
+
+  android-apk:
+    name: Build Android Debug APK
+    needs: backend-and-frontend
+    runs-on: ubuntu-latest
+    outputs:
+      debug_cert_sha256: ${{ steps.verify-debug.outputs.debug_cert_sha256 }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clean stale bundled web/runtime assets before restore
+        run: |
+          rm -rf android/app/src/main/assets/web android/app/src/main/assets/bot-runtime android/app/src/main/assets/project.zip
+
+      - name: Download bundled assets
+        uses: actions/download-artifact@v4
+        with:
+          name: cuyara-core-web-and-project-zip
+          path: android/app/src/main/assets
+
+      - name: Verify bundled runtime assets present and no keystores leaked
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/assets/bot-runtime/server-bundle.cjs
+          test -s android/app/src/main/assets/bot-runtime/build-stamp.json
+          test -s android/app/src/main/assets/web/index.html
+          LEAKED=$(find android/app/src/main/assets -type f \( -iname "*.jks" -o -iname "*.keystore" -o -iname "*.p12" -o -iname "*.pfx" -o -iname "*.pem" -o -iname "*.key" -o -iname "*.pk8" -o -iname "*.mobileprovision" -o -iname "*keystore.properties*" -o -iname "*signing.properties*" -o -iname "local.properties" -o \( -iname ".env*" ! -iname ".env.example" \) \) || true)
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Signing/secret file(s) detected inside android/app/src/main/assets:"
+            printf '%s\n' "$LEAKED"
+            exit 1
+          fi
+          ls -lh android/app/src/main/assets/ android/app/src/main/assets/bot-runtime/
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # Hindari default action yang meminta paket SDK legacy 'tools' (sudah tidak tersedia).
+          packages: 'platform-tools'
+
+      - name: Install Android API 36 platform & build-tools
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Configure Gradle caching (without bypassing repository wrapper)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle Wrapper & Dependency Resolution
+        working-directory: android
+        run: |
+          set -euo pipefail
+          test -f gradlew
+          test -f gradlew.bat
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --version --no-daemon
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath --no-daemon --console=plain
+
+      - name: Decode Android Debug Keystore (if configured for consistent CI updates)
+        env:
+          CUYARA_CORE_DEBUG_KEYSTORE_BASE64: ${{ secrets.CUYARA_CORE_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$CUYARA_CORE_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$RUNNER_TEMP/cuyara-signing"
+            chmod 700 "$RUNNER_TEMP/cuyara-signing"
+            printf '%s' "$CUYARA_CORE_DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/cuyara-signing/cuyara-core-debug.jks"
+            chmod 600 "$RUNNER_TEMP/cuyara-signing/cuyara-core-debug.jks"
+            echo "CUYARA_CORE_DEBUG_STORE_FILE=$RUNNER_TEMP/cuyara-signing/cuyara-core-debug.jks" >> "$GITHUB_ENV"
+            echo "Debug signing mode: persistent CI debug keystore"
+          else
+            echo "::notice::CUYARA_CORE_DEBUG_KEYSTORE_BASE64 not set; using ephemeral runner debug keystore. Set CUYARA_CORE_DEBUG_* secrets to allow in-place updates of Debug APKs across CI runs."
+          fi
+
+      - name: Assemble Android Debug APK
+        working-directory: android
+        env:
+          CUYARA_CORE_DEBUG_STORE_PASSWORD: ${{ secrets.CUYARA_CORE_DEBUG_STORE_PASSWORD }}
+          CUYARA_CORE_DEBUG_KEY_ALIAS: ${{ secrets.CUYARA_CORE_DEBUG_KEY_ALIAS }}
+          CUYARA_CORE_DEBUG_KEY_PASSWORD: ${{ secrets.CUYARA_CORE_DEBUG_KEY_PASSWORD }}
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify Debug APK bundle, signature info, ARM64 ABI & 16 KB ELF LOAD alignment
+        id: verify-debug
+        run: |
+          set -euo pipefail
+          APK_PATH=$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)
+          test -s "$APK_PATH"
+          echo "Debug APK: $APK_PATH ($(du -h "$APK_PATH" | cut -f1))"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH" | tee /tmp/debug-apksigner.txt
+          keytool -printcert -jarfile "$APK_PATH" | grep -E "Owner:|Issuer:|SHA256:" || true
+          DEBUG_SHA256=$(grep -E "SHA-256 digest:" /tmp/debug-apksigner.txt | head -n 1 | awk '{print $NF}')
+          echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
+          echo "debug_cert_sha256=$DEBUG_SHA256" >> "$GITHUB_OUTPUT"
+
+          DEBUG_PKG_ID=$("$AAPT2" dump packagename "$APK_PATH")
+          echo "Debug package ID: $DEBUG_PKG_ID"
+          test "$DEBUG_PKG_ID" = "com.cuyara.core.debug"
+
+          unzip -l "$APK_PATH" | grep -q "assets/bot-runtime/server-bundle.cjs"
+          unzip -l "$APK_PATH" | grep -q "assets/web/index.html"
+          ! unzip -l "$APK_PATH" | grep -iE "\.(jks|keystore|p12|pfx|pem|key|pk8|mobileprovision)$|keystore\.properties|signing\.properties|local\.properties"
+
+          ABIS=$(unzip -l "$APK_PATH" | awk '{print $4}' | grep '^lib/' | cut -d/ -f2 | sort -u)
+          echo "Packaged ABIs: $ABIS"
+          test "$ABIS" = "arm64-v8a"
+
+          mkdir -p /tmp/apk_so_check
+          unzip -q -o "$APK_PATH" "lib/arm64-v8a/*.so" -d /tmp/apk_so_check
+          BAD=0
+          COUNT=0
+          for sofile in /tmp/apk_so_check/lib/arm64-v8a/*.so; do
+            [ -f "$sofile" ] || continue
+            COUNT=$((COUNT + 1))
+            aligns=$(readelf -lW "$sofile" | grep 'LOAD' | awk '{print $NF}' | sort -u | tr '\n' ' ')
+            echo "  $(basename "$sofile") ($(du -h "$sofile" | cut -f1)) -> LOAD Align: $aligns"
+            for a in $aligns; do
+              if [ "$a" != "0x4000" ] && [ "$a" != "0x10000" ]; then
+                echo "ERROR: Non-16KB alignment ($a) in $(basename "$sofile")"
+                BAD=1
+              fi
+            done
+          done
+          rm -rf /tmp/apk_so_check
+          echo "Total arm64-v8a .so verified: $COUNT"
+          test "$COUNT" -gt 0
+          test "$BAD" -eq 0
+
+          DEBUG_APK_FILE_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          DEBUG_BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
+          echo "Debug APK SHA-256: $DEBUG_APK_FILE_SHA256"
+          echo "Debug Badging: $DEBUG_BADGING"
+          {
+            echo "### Debug APK Summary"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Package ID: \`$DEBUG_PKG_ID\`"
+            echo "- Badging: \`$DEBUG_BADGING\`"
+            echo "- File: \`$(basename "$APK_PATH")\` ($(du -h "$APK_PATH" | cut -f1))"
+            echo "- APK SHA-256: \`$DEBUG_APK_FILE_SHA256\`"
+            echo "- Cert SHA-256: \`$DEBUG_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary debug keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/cuyara-signing" "$GITHUB_WORKSPACE/android/cuyara-core-debug.jks"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuyara-core-debug-apk
+          retention-days: 7
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

@@ -1,0 +1,697 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Manrope Variable", "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/*
+ * WA AGENT — Porcelain Liquid Glass × Material You (Default Light)
+ *              + Obsidian & Charcoal Liquid Glass (Dark Mode)
+ * Luminous frosted optical white glass over delicate pastel ambient light
+ * in Light Mode; rich obsidian and deep charcoal surfaces with balanced
+ * contrast and zero harsh pure blacks in Dark Mode.
+ */
+:root,
+:root[data-m3-seed="lavender"] {
+  color-scheme: light;
+
+  /* Porcelain Light Ramp (Default: Iris Glass) */
+  --md-surface-dim: #F4F3FA;
+  --md-surface: #FFFFFF;
+  --md-surface-container-low: #F8F7FC;
+  --md-surface-container: #EFEDF8;
+  --md-surface-container-high: #E8E4F4;
+  --md-surface-container-highest: #DED8F0;
+
+  /* Dynamic Key Colors */
+  --md-primary: #5B3FD9;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #E8E2FF;
+  --md-on-primary-container: #261370;
+  --md-secondary: #5B5773;
+  --md-on-secondary: #FFFFFF;
+  --md-secondary-container: rgba(91, 63, 217, 0.10);
+  --md-on-secondary-container: #382294;
+  --md-tertiary: #B84A7E;
+  --md-on-surface: #1D1E26;
+  --md-on-surface-variant: #4F5364;
+  --md-on-surface-muted: #5A5D6E;
+  --md-outline: rgba(91, 63, 217, 0.24);
+  --md-outline-variant: rgba(29, 30, 38, 0.08);
+
+  /* Luminous Pastel Ambient Refraction & Dynamic Intensity Controls */
+  --md-ambient-a: rgba(145, 122, 255, 0.24);
+  --md-ambient-b: rgba(112, 184, 255, 0.20);
+  --md-ambient-c: rgba(255, 178, 210, 0.16);
+  --md-specular: rgba(255, 255, 255, 0.92);
+  --lg-blur-scale: 1;
+  --md-ambient-scale: 1;
+
+  /* Frosted Porcelain Optical Glass Fills */
+  --lg-glass-bg: rgba(255, 255, 255, 0.72);
+  --lg-glass-bg-elevated: rgba(255, 255, 255, 0.84);
+  --lg-glass-bg-subtle: rgba(248, 248, 253, 0.78);
+  --lg-glass-nav: rgba(255, 255, 255, 0.80);
+  --lg-glass-modal: rgba(255, 255, 255, 0.92);
+  --lg-glass-border: rgba(29, 30, 38, 0.08);
+  --lg-glass-border-strong: rgba(29, 30, 38, 0.12);
+  --lg-glass-highlight: rgba(255, 255, 255, 0.95);
+  --lg-shadow-color: rgba(29, 28, 48, 0.075);
+  --lg-shadow-strong: rgba(26, 24, 42, 0.13);
+
+  /* Semantic Status Colors (accent for icons/dots, *-text for WCAG AA >= 4.5:1 foreground copy) */
+  --lg-success: #059669;
+  --lg-success-text: #065F46;
+  --lg-warning: #D97706;
+  --lg-warning-text: #92400E;
+  --lg-error: #E11D48;
+  --lg-error-text: #9F1239;
+  --lg-info: #5B3FD9;
+  --lg-info-text: #6D28D9;
+
+  /* Compatibility Aliases */
+  --lg-bg: var(--md-surface-dim);
+  --lg-bg-secondary: var(--md-surface);
+  --lg-surface: var(--md-surface-container);
+  --lg-elevated: var(--md-surface-container-high);
+  --lg-purple: var(--md-primary-container);
+  --lg-purple-secondary: var(--md-primary);
+  --lg-lavender: var(--md-on-primary-container);
+  --lg-text: var(--md-on-surface);
+  --lg-text-secondary: var(--md-on-surface-variant);
+  --lg-text-muted: var(--md-on-surface-muted);
+  --cuyara-bg: var(--md-surface-dim);
+  --cuyara-surface: var(--md-surface-container);
+  --cuyara-elevated: var(--md-surface-container-high);
+  --cuyara-accent: var(--md-primary-container);
+  --cuyara-accent-hover: var(--md-primary);
+  --cuyara-cyan: var(--md-primary);
+  --cuyara-cyan-bright: var(--md-on-primary-container);
+  --cuyara-text: var(--md-on-surface);
+  --cuyara-secondary: var(--md-on-surface-variant);
+  --cuyara-muted: var(--md-on-surface-muted);
+  --cuyara-border: var(--md-outline-variant);
+  --cuyara-border-strong: var(--lg-glass-border-strong);
+  --cuyara-success: var(--lg-success);
+  --cuyara-success-text: var(--lg-success-text);
+  --cuyara-warning: var(--lg-warning);
+  --cuyara-warning-text: var(--lg-warning-text);
+  --cuyara-error: var(--lg-error);
+  --cuyara-error-text: var(--lg-error-text);
+}
+
+:root[data-m3-seed="ocean"] {
+  --md-surface-dim: #F2F6FC;
+  --md-surface: #FFFFFF;
+  --md-surface-container-low: #F6F9FD;
+  --md-surface-container: #EAF1FA;
+  --md-surface-container-high: #E0EAF7;
+  --md-surface-container-highest: #D3E1F2;
+  --md-primary: #1D5FCC;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #DCEBFF;
+  --md-on-primary-container: #0C3172;
+  --md-secondary-container: rgba(29, 95, 204, 0.10);
+  --md-on-secondary-container: #144496;
+  --md-tertiary: #6C4FB3;
+  --md-on-surface: #1A1E26;
+  --md-on-surface-variant: #4B5463;
+  --md-on-surface-muted: #566070;
+  --md-outline: rgba(29, 95, 204, 0.24);
+  --md-ambient-a: rgba(96, 165, 250, 0.26);
+  --md-ambient-b: rgba(125, 211, 252, 0.22);
+  --md-ambient-c: rgba(196, 181, 253, 0.16);
+}
+
+:root[data-m3-seed="sage"] {
+  --md-surface-dim: #F1F7F4;
+  --md-surface: #FFFFFF;
+  --md-surface-container-low: #F6FAF8;
+  --md-surface-container: #E6F2EC;
+  --md-surface-container-high: #DAEBE2;
+  --md-surface-container-highest: #CBE2D6;
+  --md-primary: #1B6E4A;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #D7F0E4;
+  --md-on-primary-container: #0B3E28;
+  --md-secondary-container: rgba(27, 110, 74, 0.10);
+  --md-on-secondary-container: #125236;
+  --md-tertiary: #2C6E85;
+  --md-on-surface: #1A211E;
+  --md-on-surface-variant: #4A5650;
+  --md-on-surface-muted: #536059;
+  --md-outline: rgba(27, 110, 74, 0.24);
+  --md-ambient-a: rgba(74, 222, 160, 0.22);
+  --md-ambient-b: rgba(125, 211, 232, 0.18);
+  --md-ambient-c: rgba(208, 240, 210, 0.22);
+}
+
+:root[data-m3-seed="peach"] {
+  --md-surface-dim: #FAF4F0;
+  --md-surface: #FFFFFF;
+  --md-surface-container-low: #FDF9F6;
+  --md-surface-container: #F5EAE2;
+  --md-surface-container-high: #EFE0D6;
+  --md-surface-container-highest: #E7D4C7;
+  --md-primary: #B24A24;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #FCE5DA;
+  --md-on-primary-container: #63220B;
+  --md-secondary-container: rgba(178, 74, 36, 0.10);
+  --md-on-secondary-container: #8A3516;
+  --md-tertiary: #8A6B2F;
+  --md-on-surface: #251D1A;
+  --md-on-surface-variant: #5D514B;
+  --md-on-surface-muted: #635751;
+  --md-outline: rgba(178, 74, 36, 0.24);
+  --md-ambient-a: rgba(251, 174, 132, 0.26);
+  --md-ambient-b: rgba(253, 216, 166, 0.22);
+  --md-ambient-c: rgba(244, 182, 198, 0.16);
+}
+
+:root[data-m3-seed="monochrome"] {
+  --md-surface-dim: #F4F5F7;
+  --md-surface: #FFFFFF;
+  --md-surface-container-low: #F8F9FB;
+  --md-surface-container: #ECEEF2;
+  --md-surface-container-high: #E2E5EB;
+  --md-surface-container-highest: #D6DAE2;
+  --md-primary: #272932;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #E6E7EC;
+  --md-on-primary-container: #1C1D21;
+  --md-secondary-container: rgba(39, 41, 50, 0.08);
+  --md-on-secondary-container: #272932;
+  --md-tertiary: #4E5260;
+  --md-on-surface: #1C1D21;
+  --md-on-surface-variant: #4F525C;
+  --md-on-surface-muted: #595D68;
+  --md-outline: rgba(39, 41, 50, 0.18);
+  --md-ambient-a: rgba(168, 178, 198, 0.24);
+  --md-ambient-b: rgba(203, 213, 225, 0.26);
+  --md-ambient-c: rgba(190, 198, 214, 0.16);
+}
+
+/* ==================== DARK MODE (OBSIDIAN & DEEP CHARCOAL) ==================== */
+html.dark,
+html.dark[data-m3-seed="lavender"] {
+  color-scheme: dark;
+
+  --md-surface-dim: #121216;
+  --md-surface: #18181D;
+  --md-surface-container-low: #1E1E24;
+  --md-surface-container: #24242C;
+  --md-surface-container-high: #2C2C36;
+  --md-surface-container-highest: #353541;
+
+  --md-primary: #C4B5FD;
+  --md-on-primary: #1E1447;
+  --md-primary-container: #4C3D99;
+  --md-on-primary-container: #EDE9FE;
+  --md-secondary: #C5C7D4;
+  --md-on-secondary: #22232D;
+  --md-secondary-container: rgba(196, 181, 253, 0.14);
+  --md-on-secondary-container: #ECE8FF;
+  --md-tertiary: #E2B6CA;
+  --md-on-surface: #ECECF1;
+  --md-on-surface-variant: #B1B2BF;
+  --md-on-surface-muted: #9698A8;
+  --md-outline: rgba(196, 181, 253, 0.22);
+  --md-outline-variant: rgba(240, 240, 248, 0.085);
+
+  --md-ambient-a: rgba(148, 128, 242, 0.12);
+  --md-ambient-b: rgba(116, 134, 196, 0.08);
+  --md-ambient-c: rgba(196, 132, 166, 0.055);
+  --md-specular: rgba(244, 244, 252, 0.095);
+
+  --lg-glass-bg: rgba(24, 24, 30, 0.74);
+  --lg-glass-bg-elevated: rgba(32, 32, 40, 0.80);
+  --lg-glass-bg-subtle: rgba(20, 20, 25, 0.70);
+  --lg-glass-nav: rgba(21, 21, 27, 0.80);
+  --lg-glass-modal: rgba(26, 26, 33, 0.92);
+  --lg-glass-border: rgba(240, 240, 248, 0.085);
+  --lg-glass-border-strong: rgba(240, 240, 248, 0.135);
+  --lg-glass-highlight: rgba(244, 244, 252, 0.065);
+  --lg-shadow-color: rgba(10, 10, 14, 0.30);
+  --lg-shadow-strong: rgba(8, 8, 12, 0.46);
+
+  --lg-success: #10B981;
+  --lg-success-text: #34D399;
+  --lg-warning: #F59E0B;
+  --lg-warning-text: #FBBF24;
+  --lg-error: #F43F5E;
+  --lg-error-text: #FDA4AF;
+  --lg-info: #A855F7;
+  --lg-info-text: #D8B4FE;
+}
+
+html.dark[data-m3-seed="ocean"] {
+  --md-surface-dim: #12151A;
+  --md-surface: #181C22;
+  --md-surface-container-low: #1D222A;
+  --md-surface-container: #232A33;
+  --md-surface-container-high: #2B333E;
+  --md-surface-container-highest: #343D4A;
+  --md-primary: #93C5FD;
+  --md-on-primary: #0D233D;
+  --md-primary-container: #204A75;
+  --md-on-primary-container: #DCEBFF;
+  --md-secondary-container: rgba(147, 197, 253, 0.14);
+  --md-on-secondary-container: #E2EEFF;
+  --md-tertiary: #C4B8DE;
+  --md-on-surface: #EAEFF5;
+  --md-on-surface-variant: #AEB8C6;
+  --md-on-surface-muted: #93A0B2;
+  --md-outline: rgba(147, 197, 253, 0.22);
+  --md-ambient-a: rgba(96, 160, 240, 0.12);
+  --md-ambient-b: rgba(138, 152, 198, 0.075);
+  --md-ambient-c: rgba(104, 168, 206, 0.05);
+  --lg-glass-bg: rgba(24, 28, 34, 0.74);
+  --lg-glass-bg-elevated: rgba(31, 37, 46, 0.80);
+  --lg-glass-bg-subtle: rgba(20, 23, 28, 0.70);
+  --lg-glass-nav: rgba(21, 25, 31, 0.80);
+  --lg-glass-modal: rgba(26, 31, 38, 0.92);
+}
+
+html.dark[data-m3-seed="sage"] {
+  --md-surface-dim: #121614;
+  --md-surface: #181D1B;
+  --md-surface-container-low: #1E2421;
+  --md-surface-container: #242B28;
+  --md-surface-container-high: #2C3530;
+  --md-surface-container-highest: #353F3A;
+  --md-primary: #9BD8B8;
+  --md-on-primary: #09301F;
+  --md-primary-container: #1F5239;
+  --md-on-primary-container: #D7F5E5;
+  --md-secondary-container: rgba(155, 216, 184, 0.14);
+  --md-on-secondary-container: #E0F5EA;
+  --md-tertiary: #A7C4D2;
+  --md-on-surface: #EAF0EC;
+  --md-on-surface-variant: #ADBCB3;
+  --md-on-surface-muted: #93A49A;
+  --md-outline: rgba(155, 216, 184, 0.22);
+  --md-ambient-a: rgba(94, 190, 144, 0.115);
+  --md-ambient-b: rgba(120, 168, 186, 0.07);
+  --md-ambient-c: rgba(104, 164, 138, 0.05);
+  --lg-glass-bg: rgba(24, 29, 27, 0.74);
+  --lg-glass-bg-elevated: rgba(31, 38, 35, 0.80);
+  --lg-glass-bg-subtle: rgba(20, 24, 22, 0.70);
+  --lg-glass-nav: rgba(21, 26, 24, 0.80);
+  --lg-glass-modal: rgba(26, 32, 29, 0.92);
+}
+
+html.dark[data-m3-seed="peach"] {
+  --md-surface-dim: #161413;
+  --md-surface: #1D1A18;
+  --md-surface-container-low: #23201D;
+  --md-surface-container: #292522;
+  --md-surface-container-high: #312D29;
+  --md-surface-container-highest: #3B3631;
+  --md-primary: #F4BFA0;
+  --md-on-primary: #421D0B;
+  --md-primary-container: #743920;
+  --md-on-primary-container: #FFE5D6;
+  --md-secondary-container: rgba(244, 191, 160, 0.14);
+  --md-on-secondary-container: #FFE9DD;
+  --md-tertiary: #D1C39B;
+  --md-on-surface: #EFECE9;
+  --md-on-surface-variant: #BEB4AC;
+  --md-on-surface-muted: #A49991;
+  --md-outline: rgba(244, 191, 160, 0.22);
+  --md-ambient-a: rgba(230, 150, 114, 0.115);
+  --md-ambient-b: rgba(190, 170, 134, 0.07);
+  --md-ambient-c: rgba(202, 132, 122, 0.05);
+  --lg-glass-bg: rgba(29, 26, 24, 0.74);
+  --lg-glass-bg-elevated: rgba(38, 34, 31, 0.80);
+  --lg-glass-bg-subtle: rgba(24, 21, 19, 0.70);
+  --lg-glass-nav: rgba(25, 22, 20, 0.80);
+  --lg-glass-modal: rgba(31, 28, 25, 0.92);
+}
+
+html.dark[data-m3-seed="monochrome"] {
+  --md-surface-dim: #131315;
+  --md-surface: #19191C;
+  --md-surface-container-low: #1F1F23;
+  --md-surface-container: #25252A;
+  --md-surface-container-high: #2D2D33;
+  --md-surface-container-highest: #36363D;
+  --md-primary: #DFE1E6;
+  --md-on-primary: #18181B;
+  --md-primary-container: #3D3E45;
+  --md-on-primary-container: #F2F2F5;
+  --md-secondary-container: rgba(223, 225, 230, 0.12);
+  --md-on-secondary-container: #F0F0F3;
+  --md-tertiary: #B3B4BC;
+  --md-on-surface: #ECECEE;
+  --md-on-surface-variant: #B2B2BA;
+  --md-on-surface-muted: #9898A2;
+  --md-outline: rgba(240, 240, 245, 0.19);
+  --md-ambient-a: rgba(188, 190, 200, 0.10);
+  --md-ambient-b: rgba(142, 144, 154, 0.065);
+  --md-ambient-c: rgba(162, 164, 174, 0.045);
+  --lg-glass-bg: rgba(25, 25, 28, 0.76);
+  --lg-glass-bg-elevated: rgba(34, 34, 39, 0.82);
+  --lg-glass-bg-subtle: rgba(21, 21, 24, 0.70);
+  --lg-glass-nav: rgba(22, 22, 26, 0.80);
+  --lg-glass-modal: rgba(28, 28, 32, 0.92);
+}
+
+html,
+body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+  background-color: var(--md-surface-dim);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  position: relative;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  background-color: var(--md-surface-dim);
+  color: var(--md-on-surface);
+  letter-spacing: 0.004em;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/*
+ * Static GPU-composited luminous mesh backdrop — gives Porcelain Liquid Glass
+ * true Apple/Pixel optical refraction in Light Mode, and calm depth in Dark Mode.
+ */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: calc(var(--md-ambient-scale, 1) * 0.92);
+  transition: opacity 160ms cubic-bezier(0.2, 0, 0, 1);
+  background:
+    radial-gradient(58% 46% at 10% 8%, var(--md-ambient-a) 0%, transparent 68%),
+    radial-gradient(52% 44% at 92% 10%, var(--md-ambient-b) 0%, transparent 70%),
+    radial-gradient(48% 42% at 52% 94%, var(--md-ambient-c) 0%, transparent 72%),
+    var(--md-surface-dim);
+}
+
+html.dark body::before {
+  opacity: calc(var(--md-ambient-scale, 1) * 0.75);
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+code, pre, kbd, .font-mono {
+  font-family: var(--font-mono);
+  font-feature-settings: "zero" 0;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* (Removed ruler grid overlay for clean optical Liquid Glass surfaces) */
+
+/* Liquid Glass × Material You tonal surface primitives */
+.lg-surface {
+  background-color: var(--lg-glass-bg);
+  border: 1px solid var(--md-outline-variant);
+  box-shadow:
+    inset 0 1px 0 var(--md-specular),
+    0 8px 26px var(--lg-shadow-color);
+  -webkit-backdrop-filter: blur(calc(18px * var(--lg-blur-scale, 1))) saturate(155%);
+  backdrop-filter: blur(calc(18px * var(--lg-blur-scale, 1))) saturate(155%);
+}
+
+.lg-surface-elevated {
+  background-color: var(--lg-glass-bg-elevated);
+  border: 1px solid var(--lg-glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--lg-glass-highlight),
+    0 16px 40px var(--lg-shadow-strong);
+  -webkit-backdrop-filter: blur(calc(22px * var(--lg-blur-scale, 1))) saturate(165%);
+  backdrop-filter: blur(calc(22px * var(--lg-blur-scale, 1))) saturate(165%);
+}
+
+/* Lightweight inner tonal surface without nested backdrop-filter for 60fps Android scrolling */
+.lg-surface-subtle {
+  background-color: var(--lg-glass-bg-subtle);
+  border: 1px solid var(--md-outline-variant);
+  box-shadow: inset 0 1px 0 var(--md-specular);
+}
+
+.lg-nav-glass {
+  background-color: var(--lg-glass-nav);
+  -webkit-backdrop-filter: blur(calc(20px * var(--lg-blur-scale, 1))) saturate(160%);
+  backdrop-filter: blur(calc(20px * var(--lg-blur-scale, 1))) saturate(160%);
+}
+
+.lg-modal-glass {
+  background-color: var(--lg-glass-modal);
+  border: 1px solid var(--lg-glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--lg-glass-highlight),
+    0 24px 64px var(--lg-shadow-strong);
+  -webkit-backdrop-filter: blur(calc(24px * var(--lg-blur-scale, 1))) saturate(165%);
+  backdrop-filter: blur(calc(24px * var(--lg-blur-scale, 1))) saturate(165%);
+}
+
+/* Material You expressive active navigation pill */
+.m3-active-pill {
+  background-color: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border: 1px solid var(--md-outline);
+  box-shadow: inset 0 1px 0 var(--md-specular);
+}
+
+/* Lighter GPU compositing on mobile Android WebViews while honoring user slider */
+@media (max-width: 767px) {
+  .lg-surface {
+    -webkit-backdrop-filter: blur(calc(12px * var(--lg-blur-scale, 1))) saturate(135%);
+    backdrop-filter: blur(calc(12px * var(--lg-blur-scale, 1))) saturate(135%);
+  }
+  .lg-surface-elevated {
+    -webkit-backdrop-filter: blur(calc(14px * var(--lg-blur-scale, 1))) saturate(140%);
+    backdrop-filter: blur(calc(14px * var(--lg-blur-scale, 1))) saturate(140%);
+  }
+  .lg-nav-glass {
+    -webkit-backdrop-filter: blur(calc(14px * var(--lg-blur-scale, 1))) saturate(145%);
+    backdrop-filter: blur(calc(14px * var(--lg-blur-scale, 1))) saturate(145%);
+  }
+  .lg-modal-glass {
+    -webkit-backdrop-filter: blur(calc(16px * var(--lg-blur-scale, 1))) saturate(145%);
+    backdrop-filter: blur(calc(16px * var(--lg-blur-scale, 1))) saturate(145%);
+  }
+}
+
+/* Graceful fallback when backdrop-filter is unsupported (older Android WebViews) */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .lg-surface {
+    background-color: var(--md-surface-container);
+  }
+  .lg-surface-elevated {
+    background-color: var(--md-surface-container-high);
+  }
+  .lg-nav-glass {
+    background-color: var(--md-surface-container-low);
+  }
+  .lg-modal-glass {
+    background-color: var(--md-surface-container-high);
+  }
+}
+
+/* Compositor-only interactive transitions (M3 expressive settling curve) */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+a[href]:not(.cuyara-markdown a) {
+  cursor: pointer;
+  transition-property: transform, opacity, border-color, background-color, color;
+  transition-duration: 170ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+button:not(:disabled):active,
+[role="button"]:not([aria-disabled="true"]):active,
+a[href]:not(.cuyara-markdown a):active {
+  transform: scale(0.975);
+}
+
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* Subtle specular liquid sheen on primary/tonal buttons */
+.cuyara-btn-interactive {
+  position: relative;
+  overflow: hidden;
+}
+
+.cuyara-btn-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle at top, rgba(255, 255, 255, 0.24) 0%, transparent 66%);
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+  pointer-events: none;
+}
+
+.cuyara-btn-interactive:hover::after {
+  opacity: 0.72;
+}
+
+.cuyara-btn-interactive:active::after {
+  opacity: 1;
+}
+
+/* Safe-area utility for Android edge-to-edge bottom navigation */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Active status pulse ring reserved strictly for live streaming connection telemetry */
+@keyframes cuyara-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  75% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.cuyara-pulse-ring {
+  animation: cuyara-pulse-ring 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+@keyframes cuyara-mark-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+.cuyara-mark-pulse {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: cuyara-mark-pulse 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href]:not(.cuyara-markdown a),
+  .cuyara-btn-interactive,
+  .cuyara-btn-interactive::after {
+    transition: none;
+  }
+  .cuyara-pulse-ring,
+  .cuyara-mark-pulse {
+    animation: none;
+  }
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active,
+  a[href]:not(.cuyara-markdown a):active {
+    transform: none;
+  }
+}
+
+/* Refined Material You scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(29, 30, 38, 0.16);
+  border-radius: 9999px;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(240, 240, 248, 0.14);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--md-outline);
+}
+
+/* Material You × Liquid Glass tactile range slider */
+.m3-glass-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--md-outline-variant);
+  background: linear-gradient(
+    to right,
+    var(--md-primary) 0%,
+    var(--md-primary) var(--slider-pct, 66.7%),
+    rgba(29, 30, 38, 0.10) var(--slider-pct, 66.7%),
+    rgba(29, 30, 38, 0.10) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+html.dark .m3-glass-slider {
+  background: linear-gradient(
+    to right,
+    var(--md-primary) 0%,
+    var(--md-primary) var(--slider-pct, 66.7%),
+    rgba(240, 240, 248, 0.13) var(--slider-pct, 66.7%),
+    rgba(240, 240, 248, 0.13) 100%
+  );
+}
+
+.m3-glass-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: var(--md-primary);
+  border: 3px solid var(--md-surface);
+  box-shadow: 0 2px 8px var(--lg-shadow-strong), 0 0 0 1px var(--md-outline);
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.m3-glass-slider::-webkit-slider-thumb:hover,
+.m3-glass-slider::-webkit-slider-thumb:active {
+  transform: scale(1.12);
+}
+
+.m3-glass-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--md-primary);
+  border: 3px solid var(--md-surface);
+  box-shadow: 0 2px 8px var(--lg-shadow-strong), 0 0 0 1px var(--md-outline);
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.m3-glass-slider:focus-visible {
+  box-shadow: 0 0 0 3px var(--md-secondary-container), 0 0 0 1px var(--md-primary);
+}
+

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 330" width="1120" height="330" role="img" aria-label="CUYARA Core User System Overview">
+  <defs>
+    <linearGradient id="archBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="100%" stop-color="#0E1523"/>
+    </linearGradient>
+    <linearGradient id="archAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="330" rx="20" fill="url(#archBg)" stroke="#1E293B" stroke-width="2"/>
+  <text x="36" y="40" font-family="'Consolas', monospace" font-size="12" font-weight="700" letter-spacing="1.3" fill="#34D399">CARA KERJA CUYARA CORE SECARA LOKAL DI PERANGKAT ANDROID</text>
+
+  <!-- Block 1 -->
+  <rect x="36" y="68" width="236" height="206" rx="16" fill="#131D2E" stroke="#10B981" stroke-opacity="0.5"/>
+  <text x="54" y="100" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">1. Aplikasi Android</text>
+  <text x="54" y="128" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Konsol Obsidian Emerald</text>
+  <text x="54" y="150" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Layanan Latar Belakang</text>
+  <text x="54" y="172" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Pemroses Media &amp; Stiker</text>
+  <text x="54" y="194" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Pengaturan Izin Baterai</text>
+  <text x="54" y="216" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Terpisah dari CUYARA Lite</text>
+  <text x="54" y="250" font-family="'Consolas', monospace" font-size="11" fill="#22D3EE">Berjalan di HP Anda Sendiri</text>
+
+  <path d="M276 171 L318 171" stroke="url(#archAccent)" stroke-width="2.5" stroke-dasharray="6 4"/>
+
+  <!-- Block 2 -->
+  <rect x="322" y="68" width="244" height="206" rx="16" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.5"/>
+  <text x="340" y="100" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">2. Mesin Otomasi WA</text>
+  <text x="340" y="128" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Tautan QR &amp; Pairing Code</text>
+  <text x="340" y="150" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• 34 Fitur Grup &amp; Anti-Delete</text>
+  <text x="340" y="172" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Automation Studio Visual</text>
+  <text x="340" y="194" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Plugin &amp; Scheduler Lokal</text>
+  <text x="340" y="216" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• AI Gemini (Opsional Key Anda)</text>
+  <text x="340" y="250" font-family="'Consolas', monospace" font-size="11" fill="#34D399">Koneksi Langsung ke WhatsApp</text>
+
+  <path d="M570 171 L612 171" stroke="url(#archAccent)" stroke-width="2.5" stroke-dasharray="6 4"/>
+
+  <!-- Block 3 -->
+  <rect x="616" y="68" width="244" height="206" rx="16" fill="#131D2E" stroke="#10B981" stroke-opacity="0.5"/>
+  <text x="634" y="100" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">3. Business Center</text>
+  <text x="634" y="128" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• POS Kasir &amp; Antrean Offline</text>
+  <text x="634" y="150" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Katalog, HPP &amp; Multi-Toko</text>
+  <text x="634" y="172" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Toko Chat WA (#katalog)</text>
+  <text x="634" y="194" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Laporan Laba Rugi &amp; CRM</text>
+  <text x="634" y="216" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Backup &amp; Restore Data JSON</text>
+  <text x="634" y="250" font-family="'Consolas', monospace" font-size="11" fill="#22D3EE">Data Usaha Tersimpan Lokal</text>
+
+  <path d="M864 171 L906 171" stroke="url(#archAccent)" stroke-width="2.5" stroke-dasharray="6 4"/>
+
+  <!-- Block 4 -->
+  <rect x="910" y="68" width="174" height="206" rx="16" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.5"/>
+  <text x="928" y="100" font-family="'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">4. Output Cetak</text>
+  <text x="928" y="132" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Printer Bluetooth</text>
+  <text x="928" y="156" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Printer LAN WiFi</text>
+  <text x="928" y="180" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Kertas 58 / 80mm</text>
+  <text x="928" y="204" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• QR Order di Struk</text>
+  <text x="928" y="228" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#CBD5E1">• Invoice PDF A4</text>
+  <text x="928" y="250" font-family="'Consolas', monospace" font-size="11" fill="#34D399">Siap Cetak Struk</text>
+
+  <text x="36" y="304" font-family="'Segoe UI', sans-serif" font-size="12.5" fill="#94A3B8">Privasi terjaga: Sesi WhatsApp, data pelanggan, stok, dan transaksi disimpan langsung di penyimpanan internal aplikasi pada perangkat Anda.</text>
+</svg>

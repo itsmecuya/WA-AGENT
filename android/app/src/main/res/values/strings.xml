@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WA AGENT</string>
+    <string name="notification_channel_id">wa_agent_runtime</string>
+    <string name="notification_channel_name">WA AGENT Runtime Service</string>
+</resources>

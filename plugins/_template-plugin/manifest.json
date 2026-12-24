@@ -1,0 +1,27 @@
+{
+  "id": "template-starter",
+  "name": "Template Starter Plugin",
+  "displayName": "CUYARA Template Starter Plugin",
+  "version": "1.0.0",
+  "description": "Template resmi siap pakai untuk membuat plugin baru di folder plugins/<plugin-id>/",
+  "author": "Community Developer",
+  "developer": "Community Developer",
+  "category": "CUSTOM",
+  "icon": "Puzzle",
+  "compatibility": ">=1.0.0",
+  "minCuyaraVersion": "1.0.0",
+  "access": "PUBLIC",
+  "dependencies": [],
+  "commands": ["templateping"],
+  "permissions": ["commands:register", "logs:write", "storage:plugin"],
+  "configSchema": {
+    "replyMessage": {
+      "type": "string",
+      "label": "Pesan Balasan Default",
+      "default": "Plugin template aktif dan berjalan aman di sandbox CUYARA!",
+      "description": "Pesan yang dikembalikan ketika command #templateping dipanggil."
+    }
+  },
+  "entry": "index.js",
+  "requiresRestart": false
+}

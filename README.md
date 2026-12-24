@@ -1,11 +1,48 @@
-<div align="center">
+# WA AGENT
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+On-device Android WhatsApp Bot automation platform (`wa.agent.cuya`, v1.0.0 Build 1).
 
-  <h1>Built with AI Studio</h2>
+> Derived from upstream **CUYARA Core** (`itsmecuya/CUYARA-Core`) by **SURYA ALFARIZKY (`@ITSME.CUYA`)**. Licensing and attribution notices are preserved in [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Identity
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+| Field | Value |
+| --- | --- |
+| **Application Name** | WA AGENT |
+| **Application ID / Namespace** | `wa.agent.cuya` |
+| **Version Name** | `1.0.0` |
+| **Version Code** | `1` |
+| **Min SDK / Target SDK** | Android 8.0 (API 26) / Android 16 (API 36) |
 
-</div>
+## Included Capabilities
+
+- Multi-device WhatsApp runtime (Baileys) & multi-bot session isolation
+- QR code & 8-digit pairing code authentication
+- Story manager (Post Story, Auto-Read/Like, Whitelist/Blacklist)
+- Group intelligence, moderation, protection, welcome/goodbye, and visual workflows
+- Automation Studio, Control Routing, and Private Chat Forwarder
+- Scheduler & Broadcast, Personal Reminders & To-Do, and Personal Vault
+- Media tools (Stickers, Brat, Sticker Audio, QR Maker, PDF Maker for Images/DOCX/XLSX/TXT/CSV/MD)
+- AI Assistant & Gemini Smart Auto Reply / Smart Responder
+- Plugin Manager & Store ecosystem
+- Local Owner PIN security, LAN Dashboard, and Remote Control tunnel
+- Material You theme customization & localization (ID/EN)
+
+## Phase 1 Transformation
+
+The following legacy modules were completely removed in Phase 1:
+- Business Center (Store, POS, Inventory, CRM, Orders, Finance AI, Thermal Printer/ESC-POS, Bluetooth printer permissions)
+- Payment / Payments / Pembayaran settings & webhook handlers
+- QRIS (static & dynamic EMVCo/gateway integration)
+- Student Workspace
+
+See [project-docs/WA_AGENT_PHASE_1_REPORT.md](project-docs/WA_AGENT_PHASE_1_REPORT.md) for the full transformation audit.
+
+## Scripts
+
+```bash
+npm install
+npm run dev       # Start Express + Vite dev server on port 3000
+npm run build     # Build frontend bundle into dist/
+npm run lint      # Type-check with tsc --noEmit
+```

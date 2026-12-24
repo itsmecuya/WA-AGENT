@@ -1,0 +1,133 @@
+{
+  "schemaVersion": "1.0.0",
+  "manifestVersion": "1.0.0",
+  "productId": "cuyara-core",
+  "name": "CUYARA Core",
+  "slug": "cuyara-core",
+  "tagline": "Standalone Android WhatsApp automation host, visual studio, and offline-ready business POS.",
+  "description": "CUYARA Core (com.cuyara.core) is a standalone Android WhatsApp automation and commerce platform powered by an embedded Javet Node.js runtime and Baileys multi-device session engine. It combines multi-bot isolation, IF/ELSE-IF visual workflows, trust-scoped plugin hosting, Business Center POS and inventory, 58/80mm ESC/POS and PDF A4 invoicing, QR Maker with Zass CDN hosting, and PN/LID-normalized message forwarding with zero mandatory cloud servers.",
+  "developer": "SURYA ALFARIZKY",
+  "developerHandle": "@ITSME.CUYA",
+  "repository": "itsmecuya/CUYARA-Core",
+  "website": "https://github.com/itsmecuya/CUYARA-Core",
+  "category": "WhatsApp Automation & Business POS",
+  "platform": "Android",
+  "license": null,
+  "status": "released",
+  "lifecycleStage": "stable",
+  "supportStatus": "active",
+  "visibility": "public",
+  "featured": true,
+  "sortOrder": 10,
+  "recentlyUpdated": true,
+  "releaseChannel": "stable",
+  "showInLatestUpdates": true,
+  "badges": [
+    "Android 8.0+",
+    "arm64-v8a",
+    "Embedded Node.js",
+    "Multi-Bot",
+    "Business POS",
+    "Material You",
+    "Purple Liquid Glass"
+  ],
+  "accentColor": "#8B5CF6",
+  "packageName": "com.cuyara.core",
+  "version": "1.2.0",
+  "versionCode": 3,
+  "minAndroidVersion": "Android 8.0 Oreo (API 26)",
+  "targetAndroidVersion": "Android 16 (API 36)",
+  "architectures": [
+    "arm64-v8a"
+  ],
+  "supportedPlatforms": [
+    "Android (arm64-v8a)"
+  ],
+  "signingCertificateFingerprint": "5C60509C4DB3A52F54552B06E0979618033A05DE047D6ED2E3F416377F8C52DE",
+  "features": [
+    "Embedded Node.js runtime (Javet arm64-v8a) with standalone Baileys multi-device pairing via QR and 8-digit pairing code",
+    "Isolated Multi-Bot management, persistent encrypted Auth/Keystore secrets, and automatic reconnect/reboot session recovery",
+    "Visual Automation Studio (IF/ELSE-IF/ELSE), Auto-Read/Auto-Like Story, View-Once & Media Downloader, Anti-Delete/Anti-Edit, and 34 Smart Group features",
+    "Capability-based trust-scoped Plugin Store, QR Maker & PDF Tools with bounded disk eviction and optional Zass CDN image hosting",
+    "Normalized PN/LID WhatsApp message forwarding (#forward & #tujuan) with per-bot deduplication and Owner authorization",
+    "All-in-One Business Center (Multi-Store POS with offline queue, HPP inventory + CSV import, WhatsApp Commerce, Profit & Loss, 7-role RBAC)",
+    "Thermal ESC/POS receipt generator (58mm/80mm/custom), PDF A4 invoicing, and PIN-protected LAN dashboard control"
+  ],
+  "documentation": {
+    "readme": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/README.md",
+    "changelog": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/CHANGELOG.md",
+    "welcomeConfig": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/cuyara-welcome.json",
+    "releases": "https://github.com/itsmecuya/CUYARA-Core/releases"
+  },
+  "brand": {
+    "theme": "AMOLED Black + Purple Liquid Glass + Material You",
+    "logo": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/brand/cuyara-core-logo.svg",
+    "heroBanner": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/banners/cuyara-core-hero.svg",
+    "welcomeBanner": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/welcome-banner.jpg"
+  },
+  "screenshots": [
+    {
+      "id": "dashboard-overview",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/dashboard-overview.png",
+      "alt": "CUYARA Core Obsidian Emerald dashboard overview"
+    },
+    {
+      "id": "mobile-dashboard",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/mobile-dashboard.png",
+      "alt": "CUYARA Core responsive mobile dashboard"
+    },
+    {
+      "id": "pairing-session",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/pairing-session.png",
+      "alt": "CUYARA Core QR and 8-digit pairing code view"
+    },
+    {
+      "id": "bot-features",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/bot-features.png",
+      "alt": "CUYARA Core automation features and commands"
+    },
+    {
+      "id": "automation-studio",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/automation-studio.png",
+      "alt": "CUYARA Core visual Automation Studio"
+    },
+    {
+      "id": "business-center",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/business-center.png",
+      "alt": "CUYARA Core Business Center overview"
+    },
+    {
+      "id": "business-pos",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/business-pos.png",
+      "alt": "CUYARA Core POS cashier and offline queue"
+    },
+    {
+      "id": "business-inventory",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/business-inventory.png",
+      "alt": "CUYARA Core inventory and HPP catalog"
+    },
+    {
+      "id": "business-printer",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/business-printer.png",
+      "alt": "CUYARA Core thermal printer and A4 invoice"
+    },
+    {
+      "id": "system-settings",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/system-settings.png",
+      "alt": "CUYARA Core runtime and notification settings"
+    },
+    {
+      "id": "background-optimization",
+      "src": "https://raw.githubusercontent.com/itsmecuya/CUYARA-Core/main/assets/screenshots/background-optimization.png",
+      "alt": "CUYARA Core background optimization and Android reliability permissions modal"
+    }
+  ],
+  "links": {
+    "sourceRepository": "https://github.com/itsmecuya/SC-CUYARA-Core",
+    "distributionRepository": "https://github.com/itsmecuya/CUYARA-Core",
+    "releases": "https://github.com/itsmecuya/CUYARA-Core/releases",
+    "developerHub": "https://itsmecuya.vercel.app",
+    "trakteer": "https://trakteer.com/itsme.cuya",
+    "saweria": "https://saweria.co/halocuya"
+  }
+}

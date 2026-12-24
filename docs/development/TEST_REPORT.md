@@ -1,0 +1,22 @@
+# CUYARA Core — Test & Build Verification Report
+
+## 1. Automated Verification Executed (`CORE-REMOTE-CONTROL-01` & Full Regression)
+
+| Check | Command | Classification | Scope & Verified Result |
+|---|---|---|---|
+| **TypeScript Typecheck** | `npm run lint` (`tsc --noEmit`) | **VERIFIED (`0` errors)** | Full `src/`, `server/`, `server.ts`, and all test suites pass with zero TypeScript errors. |
+| **Vite Production Build & Bundle Split (WS4)** | `npm run build` (`vite build`) | **VERIFIED (`1.12s`, `0` chunk warnings)** | `2,487` modules built; `dist/assets/index-*.js` is **`475.58 kB`** (`104.52 kB` gzip) alongside `vendor-react`, `vendor-motion`, and 22 lazy route chunks via `React.lazy` + `Suspense`. |
+| **Android Embedded Assets & Standalone CJS Bundle** | `npm run bundle:android-assets` | **VERIFIED (`15.73 MB`, `sha=ee746983992520b4`)** | Built standalone `server-bundle.cjs` (`15.73 MB`) -> `android/app/src/main/assets/bot-runtime/`, packaged `178` entries (`5,040.6 KB`) -> `project.zip`, and synced `dist/` -> `android/app/src/main/assets/web/`. |
+| **Cross-Network Remote Control & Relay Tunnel Suite (`CORE-REMOTE-CONTROL-01`)** | `npx tsx --test --test-concurrency=1 server/remoteControl.test.ts` | **VERIFIED (`3/3` PASS, `3,897 ms`)** | Verified SSRF & TLS URL rules, AES-256-GCM encrypted `remote-control-devices.enc` (zero plaintext tokens/secrets on disk), single-use 8-char+QR pairing, anti-replay, 5-attempt lockout, live 2-node HTTP/WS reverse tunnel (`RelayHub` <-> `RemoteTunnelClient` <-> Host), Owner PIN & `userAuth` gate, `VIEW_ONLY`/`OPERATOR`/`REMOTE_ADMIN` RBAC, spoofed internal tunnel header block, live WS snapshot sync, `cyr_...` rotation + `4001` WS eviction, device revocation, `GET /api/system/ops-summary`, and `POST /api/bot/recover-connection`. |
+| **Temp Directory & WhatsApp Media Regression Suite (`CORE-MEDIA-TEMP-REMEDIATION-01`)** | `npx tsx --test --test-concurrency=1 server/tempDirectoryManager.test.ts` | **VERIFIED (`9/9` PASS)** | Verified all temp-directory unit & mocked Baileys WhatsApp regressions (`#s`, `#toimg`, `#sa`, `#qrmedia`, `#pdf`, Story `status@broadcast`) under `TMPDIR="tmp"`, static guard (`0` unsafe `os.tmpdir()`/`mkdtempSync`), and Android cache-eviction handling. |
+| **Frontend Core Unit Tests** | `npx tsx --test --test-concurrency=1 src/core/*.test.ts` (`9` files) | **VERIFIED (`37/37` PASS, `2,966 ms`)** | All 9 frontend suites pass sequentially with zero failures. |
+| **All Server Unit, Security, Media & Embedded CJS Suites** | `npx tsx --test --test-concurrency=1 server/*.test.ts` (`50` files) | **VERIFIED (`286/286` PASS, `234,243 ms`)** | All 50 server suites — including `remoteControl.test.ts`, `p1SecurityAccessControl.test.ts`, `securityAuditRegression.test.ts`, `embeddedRuntime.test.ts`, `fix007RuntimeAndSigning.test.ts`, and `ws3TrustAndRouting.test.ts` — pass with **`0` failures**. |
+| **All Runnable Tests Aggregate** | `src/core/*.test.ts` + `server/*.test.ts` (`59` files) | **VERIFIED (`323/323` PASS)** | `0` failures, `0` cancelled, `0` skipped, `0` todo. |
+
+## 2. Checks Blocked or Intentionally Not Executed (`NOT RUN` / `NOT RELEASE READY`)
+- **Android Gradle / Kotlin Compilation (`assembleDebug` / `assembleRelease`)**: **BLOCKED / NOT RUN** — Missing `java`, `javac`, `gradle`, `./gradlew`/`gradle-wrapper.jar`, `sdkmanager`, `ANDROID_HOME`, `apksigner`, `keytool`, and `aapt2` in sandbox; also APK Debug/Release builds were explicitly excluded from this task.
+- **R8 Release Minification (`F-11`)**: **ACCEPTED RISK (DISABLED `isMinifyEnabled = false`) / R8 TEST BLOCKED** — Static `proguard-rules.pro` audit completed; actual R8 execution remains blocked until Android SDK + device QA.
+- **Physical Device & Cross-Network Live Hardware QA (`HP A Wi-Fi` ↔ `HP B Cellular` / Cloudflare Worker Deploy)**: **NOT RUN** — Live 2-node Relay Tunnel verification in this container used local loopback Node processes (`127.0.0.1`); actual deployment of `docs/remote-relay/cloudflare-worker-relay.mjs` to Cloudflare Workers free tier and real carrier cellular ↔ home Wi-Fi CGNAT device QA remain **NOT RUN**.
+- **GitHub Actions / Public Release Sync (`itsmecuya/CUYARA-Core`)**: **NOT RUN** — Workspace lacks `.git` history and release pushes are excluded per task rules.
+- **Overall Release Status**: **NOT RELEASE READY UNTIL EXTERNAL APK BUILD, CLOUDFLARE WORKER DEPLOY, & DEVICE QA PASS**.
+

@@ -1,0 +1,480 @@
+name: CUYARA Core Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      require_release_signing:
+        description: 'Fail workflow if Release signing secrets are missing'
+        required: false
+        type: boolean
+        default: true
+      publish_prerelease_rc:
+        description: 'Upload signed Release Candidate APK as a GitHub Draft Pre-Release (requires Release signing secrets)'
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  prepare-release-assets:
+    name: Release Web Build, Tests & Asset Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install media tools (ffmpeg & imagemagick)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick fonts-dejavu-core
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Bun (single authoritative lockfile)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies (frozen bun.lock)
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Build Vite frontend
+        env:
+          VITE_BACKEND_URL: ${{ vars.CUYARA_BACKEND_URL }}
+        run: npm run build
+
+      - name: Package Android assets (project.zip, bot-runtime & web/)
+        run: npm run bundle:android-assets
+
+      - name: Run unit and runtime tests
+        run: npx tsx --test --test-concurrency=1 src/core/*.test.ts server/*.test.ts
+
+      - name: Verify bundled runtime assets & fail if any signing secrets leaked (pre-upload)
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/assets/bot-runtime/server-bundle.cjs
+          test -s android/app/src/main/assets/bot-runtime/build-stamp.json
+          test -s android/app/src/main/assets/web/index.html
+          LEAKED=$(find android/app/src/main/assets -type f \( -iname "*.jks" -o -iname "*.keystore" -o -iname "*.p12" -o -iname "*.pfx" -o -iname "*.pem" -o -iname "*.key" -o -iname "*.pk8" -o -iname "*.mobileprovision" -o -iname "*keystore.properties*" -o -iname "*signing.properties*" -o -iname "local.properties" -o \( -iname ".env*" ! -iname ".env.example" \) \) || true)
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Signing/secret file(s) leaked into Android assets before upload:"
+            printf '%s\n' "$LEAKED"
+            exit 1
+          fi
+
+      - name: Upload bundled release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuyara-core-release-web-and-project-zip
+          retention-days: 1
+          path: |
+            android/app/src/main/assets/bot-runtime/
+            android/app/src/main/assets/web/
+
+  android-release-apk:
+    name: Build Signed Android Release APK
+    needs: prepare-release-assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Evaluate Android Release Signing Availability
+        id: signing-check
+        env:
+          CUYARA_CORE_KEYSTORE_BASE64: ${{ secrets.CUYARA_CORE_KEYSTORE_BASE64 }}
+          CUYARA_CORE_STORE_PASSWORD: ${{ secrets.CUYARA_CORE_STORE_PASSWORD }}
+          CUYARA_CORE_KEY_ALIAS: ${{ secrets.CUYARA_CORE_KEY_ALIAS }}
+          CUYARA_CORE_KEY_PASSWORD: ${{ secrets.CUYARA_CORE_KEY_PASSWORD }}
+          REQUIRE_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || inputs.require_release_signing == true }}
+        run: |
+          set -euo pipefail
+          HAS_ANY="false"
+          if [ -n "$CUYARA_CORE_KEYSTORE_BASE64" ] || [ -n "$CUYARA_CORE_STORE_PASSWORD" ] || [ -n "$CUYARA_CORE_KEY_ALIAS" ] || [ -n "$CUYARA_CORE_KEY_PASSWORD" ]; then
+            HAS_ANY="true"
+          fi
+          if [ "$HAS_ANY" = "false" ] && [ "$REQUIRE_RELEASE" != "true" ]; then
+            echo "::notice::CUYARA Core Release signing secrets are not configured and require_release_signing=false; skipping Release APK build."
+            echo "release_enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$CUYARA_CORE_KEYSTORE_BASE64" ] || [ -z "$CUYARA_CORE_STORE_PASSWORD" ] || [ -z "$CUYARA_CORE_KEY_ALIAS" ] || [ -z "$CUYARA_CORE_KEY_PASSWORD" ]; then
+            echo "::error::Incomplete or missing Release signing secrets. Ensure CUYARA_CORE_KEYSTORE_BASE64, CUYARA_CORE_STORE_PASSWORD, CUYARA_CORE_KEY_ALIAS, and CUYARA_CORE_KEY_PASSWORD are all configured."
+            exit 1
+          fi
+          echo "release_enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        uses: actions/checkout@v4
+
+      - name: Clean stale bundled web/runtime assets before restore
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        run: |
+          rm -rf android/app/src/main/assets/web android/app/src/main/assets/bot-runtime android/app/src/main/assets/project.zip
+
+      - name: Download bundled release assets
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: cuyara-core-release-web-and-project-zip
+          path: android/app/src/main/assets
+
+      - name: Verify bundled runtime assets present and no keystores leaked
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/assets/bot-runtime/server-bundle.cjs
+          test -s android/app/src/main/assets/bot-runtime/build-stamp.json
+          test -s android/app/src/main/assets/web/index.html
+          LEAKED=$(find android/app/src/main/assets -type f \( -iname "*.jks" -o -iname "*.keystore" -o -iname "*.p12" -o -iname "*.pfx" -o -iname "*.pem" -o -iname "*.key" -o -iname "*.pk8" -o -iname "*.mobileprovision" -o -iname "*keystore.properties*" -o -iname "*signing.properties*" -o -iname "local.properties" -o \( -iname ".env*" ! -iname ".env.example" \) \) || true)
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Signing/secret file(s) detected inside android/app/src/main/assets:"
+            printf '%s\n' "$LEAKED"
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android API 36 platform & build-tools
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Configure Gradle caching (without bypassing repository wrapper)
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle Wrapper & Release Dependency Resolution
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        working-directory: android
+        run: |
+          set -euo pipefail
+          test -f gradlew
+          test -f gradlew.bat
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --version --no-daemon
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon --console=plain
+
+      - name: Decode & Validate Android Release Signing Secrets
+        if: steps.signing-check.outputs.release_enabled == 'true'
+        env:
+          CUYARA_CORE_KEYSTORE_BASE64: ${{ secrets.CUYARA_CORE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cuyara-signing"
+          chmod 700 "$RUNNER_TEMP/cuyara-signing"
+          printf '%s' "$CUYARA_CORE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/cuyara-signing/cuyara-core-release.jks"
+          chmod 600 "$RUNNER_TEMP/cuyara-signing/cuyara-core-release.jks"
+          test -s "$RUNNER_TEMP/cuyara-signing/cuyara-core-release.jks"
+          echo "CUYARA_CORE_STORE_FILE=$RUNNER_TEMP/cuyara-signing/cuyara-core-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble Android Release APK
+        if: steps.signing-check.outputs.release_enabled == 'true' && env.CUYARA_CORE_STORE_FILE != ''
+        working-directory: android
+        env:
+          CUYARA_CORE_STORE_PASSWORD: ${{ secrets.CUYARA_CORE_STORE_PASSWORD }}
+          CUYARA_CORE_KEY_ALIAS: ${{ secrets.CUYARA_CORE_KEY_ALIAS }}
+          CUYARA_CORE_KEY_PASSWORD: ${{ secrets.CUYARA_CORE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify Signed Release APK Certificate, Package ID, Assets & 16 KB ELF Alignment
+        if: steps.signing-check.outputs.release_enabled == 'true' && env.CUYARA_CORE_STORE_FILE != ''
+        env:
+          EXPECTED_RELEASE_SHA256: ${{ vars.CUYARA_CORE_EXPECTED_CERT_SHA256 || '5C:60:50:9C:4D:B3:A5:2F:54:55:2B:06:E0:97:96:18:03:3A:05:DE:04:7D:6E:D2:E3:F4:16:37:7F:8C:52:DE' }}
+        run: |
+          set -euo pipefail
+          RELEASE_APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          test -f "$RELEASE_APK"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK" | tee /tmp/release-apksigner.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/release-apksigner.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/release-apksigner.txt
+          RELEASE_SHA256=$(grep -E "SHA-256 digest:" /tmp/release-apksigner.txt | head -n 1 | awk '{print $NF}')
+          NORMALIZED_RELEASE_SHA256=$(printf '%s' "$RELEASE_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          NORMALIZED_EXPECTED_SHA256=$(printf '%s' "$EXPECTED_RELEASE_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          if [ "$NORMALIZED_RELEASE_SHA256" != "$NORMALIZED_EXPECTED_SHA256" ]; then
+            echo "::error::Release APK certificate SHA-256 mismatch! Expected CUYARA Core key ($NORMALIZED_EXPECTED_SHA256), got $NORMALIZED_RELEASE_SHA256."
+            exit 1
+          fi
+          PKG_ID=$("$AAPT2" dump packagename "$RELEASE_APK")
+          echo "Release package ID: $PKG_ID"
+          test "$PKG_ID" = "com.cuyara.core"
+          ! unzip -l "$RELEASE_APK" | grep -iE "\.(jks|keystore|p12|pfx|pem|key|pk8|mobileprovision)$|keystore\.properties|signing\.properties|local\.properties"
+
+          unzip -l "$RELEASE_APK" | grep -q "assets/bot-runtime/server-bundle.cjs"
+          unzip -l "$RELEASE_APK" | grep -q "assets/web/index.html"
+
+          ABIS=$(unzip -l "$RELEASE_APK" | awk '{print $4}' | grep '^lib/' | cut -d/ -f2 | sort -u)
+          echo "Release packaged ABIs: $ABIS"
+          test "$ABIS" = "arm64-v8a"
+
+          mkdir -p /tmp/release_apk_so_check
+          unzip -q -o "$RELEASE_APK" "lib/arm64-v8a/*.so" -d /tmp/release_apk_so_check
+          BAD=0
+          COUNT=0
+          for sofile in /tmp/release_apk_so_check/lib/arm64-v8a/*.so; do
+            [ -f "$sofile" ] || continue
+            COUNT=$((COUNT + 1))
+            aligns=$(readelf -lW "$sofile" | grep 'LOAD' | awk '{print $NF}' | sort -u | tr '\n' ' ')
+            for a in $aligns; do
+              if [ "$a" != "0x4000" ] && [ "$a" != "0x10000" ]; then
+                echo "ERROR: Non-16KB alignment ($a) in $(basename "$sofile")"
+                BAD=1
+              fi
+            done
+          done
+          rm -rf /tmp/release_apk_so_check
+          echo "Total Release arm64-v8a .so verified: $COUNT"
+          test "$COUNT" -gt 0
+          test "$BAD" -eq 0
+
+          RELEASE_APK_FILE_SHA256=$(sha256sum "$RELEASE_APK" | awk '{print $1}')
+          RELEASE_BADGING=$("$AAPT2" dump badging "$RELEASE_APK" | head -n 1)
+          RELEASE_VERSION_NAME=$(printf '%s\n' "$RELEASE_BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          RELEASE_VERSION_CODE=$(printf '%s\n' "$RELEASE_BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          CANONICAL_APK="$(dirname "$RELEASE_APK")/CUYARA.Core.v${RELEASE_VERSION_NAME}.${RELEASE_VERSION_CODE}.apk"
+          if [ "$RELEASE_APK" != "$CANONICAL_APK" ]; then
+            mv -f "$RELEASE_APK" "$CANONICAL_APK"
+            RELEASE_APK="$CANONICAL_APK"
+          fi
+          printf '%s  %s\n' "$RELEASE_APK_FILE_SHA256" "$(basename "$RELEASE_APK")" > "${RELEASE_APK}.sha256"
+          echo "RELEASE_APK_PATH=$RELEASE_APK" >> "$GITHUB_ENV"
+          echo "RELEASE_APK_SHA256_PATH=${RELEASE_APK}.sha256" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION_NAME=${RELEASE_VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION_CODE=${RELEASE_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "Release APK SHA-256: $RELEASE_APK_FILE_SHA256"
+          echo "Release Badging: $RELEASE_BADGING"
+          {
+            echo "### Signed Release APK Summary"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Package ID: \`$PKG_ID\`"
+            echo "- Version: \`v${RELEASE_VERSION_NAME}\` (\`versionCode: ${RELEASE_VERSION_CODE}\`)"
+            echo "- File: \`$(basename "$RELEASE_APK")\` ($(du -h "$RELEASE_APK" | cut -f1))"
+            echo "- APK SHA-256: \`$RELEASE_APK_FILE_SHA256\`"
+            echo "- Cert SHA-256: \`$NORMALIZED_RELEASE_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary release keystores
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/cuyara-signing" "$GITHUB_WORKSPACE/android/cuyara-core-release.jks"
+
+      - name: Upload Release APK
+        if: steps.signing-check.outputs.release_enabled == 'true' && env.CUYARA_CORE_STORE_FILE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuyara-core-release-apk
+          retention-days: 3
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/release/*.apk.sha256
+          if-no-files-found: error
+
+      - name: Create Draft Pre-Release RC (optional manual dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease_rc == true && steps.signing-check.outputs.release_enabled == 'true' && env.CUYARA_CORE_STORE_FILE != '' && contains(env.RELEASE_VERSION_NAME, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${RELEASE_VERSION_NAME}-b${RELEASE_VERSION_CODE}"
+          NOTES="CUYARA Core Release Candidate v${RELEASE_VERSION_NAME} (versionCode: ${RELEASE_VERSION_CODE}) built from commit ${GITHUB_SHA}."
+          gh release create "$TAG" \
+            "$RELEASE_APK_PATH" \
+            "$RELEASE_APK_SHA256_PATH" \
+            --draft \
+            --prerelease \
+            --title "CUYARA Core ${RELEASE_VERSION_NAME} (Build ${RELEASE_VERSION_CODE})" \
+            --notes "$NOTES" || echo "::warning::Draft Pre-Release creation skipped or tag already exists."
+
+  publish-public-release:
+    name: Publish Stable Release to Public Repository
+    needs: android-release-apk
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout source changelog
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Download signed Release APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cuyara-core-release-apk
+          path: release-assets
+
+      - name: Validate APK, checksum and version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG="$GITHUB_REF_NAME"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid stable version tag: $TAG"
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          mapfile -t APKS < <(find release-assets -type f -name "CUYARA.Core.v${VERSION}.*.apk" ! -name "*.sha256")
+
+          if [[ ${#APKS[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one APK for $TAG."
+            find release-assets -type f -print
+            exit 1
+          fi
+
+          APK="${APKS[0]}"
+          SUM="${APK}.sha256"
+
+          test -s "$APK"
+          test -s "$SUM"
+
+          (
+            cd "$(dirname "$APK")"
+            sha256sum -c "$(basename "$SUM")"
+          )
+
+          APK_NAME="$(basename "$APK")"
+          if [[ ! "$APK_NAME" =~ ^CUYARA\.Core\.v([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)\.apk$ ]]; then
+            echo "::error::Unexpected APK filename: $APK_NAME"
+            exit 1
+          fi
+
+          if [[ "${BASH_REMATCH[1]}" != "$VERSION" ]]; then
+            echo "::error::APK version does not match Git tag."
+            exit 1
+          fi
+
+          NOTES_SOURCE="docs/distribution/CHANGELOG.md"
+          if [[ ! -f "$NOTES_SOURCE" ]] || ! grep -qF "## [$TAG]" "$NOTES_SOURCE"; then
+            NOTES_SOURCE="CHANGELOG.md"
+          fi
+
+          awk -v heading="## [$TAG]" '
+            index($0, heading) == 1 { found=1; print; next }
+            found && /^## \[/ { exit }
+            found { print }
+            END { if (!found) exit 2 }
+          ' "$NOTES_SOURCE" > release-notes.md
+
+          test -s release-notes.md
+          echo "Validated: $APK_NAME (notes from $NOTES_SOURCE)"
+
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ secrets.CUYARA_CORE_RELEASE_TOKEN }}
+          RELEASE_REPOSITORY: itsmecuya/CUYARA-Core
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::CUYARA_CORE_RELEASE_TOKEN is missing."
+            exit 1
+          fi
+
+          if gh release view "$TAG" --repo "$RELEASE_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists. Refusing to overwrite."
+            exit 1
+          fi
+
+          if gh api "repos/$RELEASE_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag already exists. Refusing to overwrite."
+            exit 1
+          fi
+
+          APK="$(find release-assets -type f -name "CUYARA.Core.v${TAG#v}.*.apk" ! -name "*.sha256")"
+          SUM="${APK}.sha256"
+
+          gh release create "$TAG" "$APK" "$SUM" \
+            --repo "$RELEASE_REPOSITORY" \
+            --target main \
+            --title "CUYARA Core $TAG" \
+            --notes-file release-notes.md
+
+          echo "Published: https://github.com/$RELEASE_REPOSITORY/releases/tag/$TAG"
+
+      - name: Sync public README, Changelog, and visual assets (non-fatal)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.CUYARA_CORE_RELEASE_TOKEN }}
+          RELEASE_REPOSITORY: itsmecuya/CUYARA-Core
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::warning::CUYARA_CORE_RELEASE_TOKEN not set; skipping public README sync."
+            exit 0
+          fi
+
+          sync_file() {
+            local src="$1"
+            local dest="$2"
+            if [[ ! -f "$src" ]]; then
+              return 0
+            fi
+            local local_sha=""
+            local_sha=$(git hash-object "$src" 2>/dev/null || true)
+            local current_sha=""
+            current_sha=$(gh api "repos/${RELEASE_REPOSITORY}/contents/${dest}?ref=main" --jq '.sha' 2>/dev/null || true)
+            if [[ -n "$local_sha" && -n "$current_sha" && "$local_sha" == "$current_sha" ]]; then
+              echo "Unchanged ${dest}, skipping."
+              return 0
+            fi
+            local content_b64
+            content_b64=$(base64 -w 0 < "$src")
+            if [[ -n "$current_sha" ]]; then
+              gh api --method PUT "repos/${RELEASE_REPOSITORY}/contents/${dest}" \
+                -f message="docs: sync ${dest} for CUYARA Core ${TAG}" \
+                -f branch="main" \
+                -f content="$content_b64" \
+                -f sha="$current_sha" >/dev/null
+            else
+              gh api --method PUT "repos/${RELEASE_REPOSITORY}/contents/${dest}" \
+                -f message="docs: add ${dest} for CUYARA Core ${TAG}" \
+                -f branch="main" \
+                -f content="$content_b64" >/dev/null
+            fi
+            echo "Synced ${dest} -> ${RELEASE_REPOSITORY}"
+          }
+
+          sync_file "docs/distribution/README.md" "README.md"
+          sync_file "docs/distribution/CHANGELOG.md" "CHANGELOG.md"
+          sync_file "docs/distribution/cuyara-welcome.json" "cuyara-welcome.json"
+          sync_file "docs/distribution/developer-hub/product.json" "developer-hub/product.json"
+          sync_file "LICENSE" "LICENSE"
+          sync_file "NOTICE" "NOTICE"
+          sync_file "SECURITY.md" "SECURITY.md"
+          sync_file "CONTRIBUTING.md" "CONTRIBUTING.md"
+          sync_file "CODE_OF_CONDUCT.md" "CODE_OF_CONDUCT.md"
+          while IFS= read -r asset; do
+            [[ -f "$asset" ]] || continue
+            rel="${asset#docs/distribution/}"
+            sync_file "$asset" "$rel"
+          done < <(find docs/distribution/assets -type f \( -name "*.svg" -o -name "*.png" -o -name "*.jpg" -o -name "*.webp" \) | sort)

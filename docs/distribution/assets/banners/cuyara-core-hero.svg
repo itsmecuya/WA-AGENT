@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="CUYARA Core Hero Banner">
+  <defs>
+    <linearGradient id="heroBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="50%" stop-color="#0E1523"/>
+      <stop offset="100%" stop-color="#070B12"/>
+    </linearGradient>
+    <linearGradient id="emeraldFlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="50%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="16%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="84%" cy="68%" r="45%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-opacity="0.35" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="380" rx="24" fill="url(#heroBg)" stroke="#1E293B" stroke-width="2"/>
+  <rect width="1200" height="380" rx="24" fill="url(#gridPattern)"/>
+  <rect width="1200" height="380" rx="24" fill="url(#glowA)"/>
+  <rect width="1200" height="380" rx="24" fill="url(#glowB)"/>
+
+  <!-- Top Accent Strip -->
+  <rect x="36" y="28" width="1128" height="3" rx="1.5" fill="url(#emeraldFlow)" opacity="0.7"/>
+
+  <!-- Brand Emblem -->
+  <g transform="translate(58,82)">
+    <rect width="126" height="126" rx="28" fill="#131D2E" stroke="url(#emeraldFlow)" stroke-width="2.5"/>
+    <circle cx="63" cy="63" r="42" fill="none" stroke="#10B981" stroke-opacity="0.22" stroke-width="1.5"/>
+    <path d="M36 63 C36 42 52 28 73 28 C87 28 97 35 103 46 L88 54 C84 48 79 44 71 44 C59 44 51 52 51 63 C51 74 59 82 71 82 C79 82 85 78 89 72 L103 80 C97 92 85 98 71 98 C50 98 36 84 36 63 Z" fill="url(#emeraldFlow)"/>
+    <circle cx="94" cy="63" r="7.5" fill="#06B6D4"/>
+  </g>
+
+  <!-- Main Heading & Copy -->
+  <text x="216" y="102" font-family="'Consolas', 'Courier New', monospace" font-size="13" font-weight="700" letter-spacing="1.8" fill="#34D399">COM.CUYARA.CORE · ANDROID ON-DEVICE WHATSAPP &amp; BUSINESS SUITE</text>
+  <text x="216" y="158" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="52" font-weight="800" letter-spacing="1" fill="#F8FAFC">CUYARA <tspan fill="url(#emeraldFlow)">Core</tspan></text>
+  <text x="216" y="196" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="18" font-weight="500" fill="#CBD5E1">Bot Otomasi WhatsApp Mandiri di Android + All-in-One Business Center &amp; Printer Thermal</text>
+  <text x="216" y="224" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="14" fill="#94A3B8">Tanpa Termux · Tanpa Sewa VPS Wajib · Penyimpanan Terisolasi dari CUYARA Lite · Antarmuka WebView Lokal</text>
+
+  <!-- Feature Chips Row -->
+  <g transform="translate(216,250)">
+    <rect x="0" y="0" width="214" height="36" rx="10" fill="#131D2E" stroke="#10B981" stroke-opacity="0.55"/>
+    <text x="16" y="23" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">QR &amp; Pairing Code 8 Digit</text>
+
+    <rect x="228" y="0" width="224" height="36" rx="10" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.55"/>
+    <text x="244" y="23" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">Otomasi Visual &amp; 34 Fitur Grup</text>
+
+    <rect x="466" y="0" width="236" height="36" rx="10" fill="#131D2E" stroke="#10B981" stroke-opacity="0.55"/>
+    <text x="482" y="23" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">POS Kasir · Multi-Toko · HPP</text>
+
+    <rect x="716" y="0" width="212" height="36" rx="10" fill="#131D2E" stroke="#06B6D4" stroke-opacity="0.55"/>
+    <text x="732" y="23" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">Thermal 58/80mm &amp; PDF A4</text>
+  </g>
+
+  <!-- Footer Line -->
+  <line x1="48" y1="318" x2="1152" y2="318" stroke="#1E293B" stroke-width="1.5"/>
+  <text x="58" y="348" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" fill="#94A3B8">Developer: <tspan fill="#F8FAFC" font-weight="600">SURYA ALFARIZKY (@ITSME.CUYA)</tspan> · Android 8.0+ (arm64-v8a)</text>
+  <text x="826" y="348" font-family="'Consolas', monospace" font-size="12" fill="#34D399">Obsidian Emerald Core · v1.0.0</text>
+</svg>

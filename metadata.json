@@ -1,0 +1,8 @@
+{
+  "name": "WA AGENT",
+  "description": "WA AGENT (wa.agent.cuya) — On-device Android WhatsApp Bot platform referencing upstream @ITSME.CUYA / itsmecuya/CUYARA-Core.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
