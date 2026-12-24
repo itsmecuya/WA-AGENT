@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  CheckSquare,
   ChevronDown,
   Download,
   EyeOff,
   FileText,
   Film,
   Forward,
+  HardDrive,
   Image as ImageIcon,
   Inbox,
   MapPin,
@@ -17,6 +20,7 @@ import {
   Search,
   Settings2,
   Smile,
+  Square,
   Trash2,
   UserRound,
   Users,
@@ -204,6 +208,10 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   const [mediaSettingsDraft, setMediaSettingsDraft] = useState<StudioMediaArchiveSettings>(DEFAULT_MEDIA_SETTINGS);
   const [confirmDeleteChat, setConfirmDeleteChat] = useState<StudioConversationSummary | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [showStorageReviewModal, setShowStorageReviewModal] = useState(false);
+  const [storageReviewLoading, setStorageReviewLoading] = useState(false);
+  const [storageReviewSubmitting, setStorageReviewSubmitting] = useState(false);
+  const [selectedCleanupIds, setSelectedCleanupIds] = useState<string[]>([]);
   const [localFeedback, setLocalFeedback] = useState<{
     message: string;
     type: 'success' | 'error' | 'info';
@@ -519,6 +527,73 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     }
   };
 
+  const openStorageReview = async () => {
+    setShowRetentionModal(false);
+    setShowStorageReviewModal(true);
+    if (demoMode) return;
+    setStorageReviewLoading(true);
+    try {
+      const res = await controlApiClient.getStudioStorageCleanupPreview();
+      setMediaStats(res.mediaStats);
+      setSelectedCleanupIds(res.cleanupPreview.items.map((item) => item.recordId));
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal memuat pratinjau penyimpanan media.',
+        'error'
+      );
+    } finally {
+      setStorageReviewLoading(false);
+    }
+  };
+
+  const handleDismissStorageWarning = async () => {
+    if (demoMode) return;
+    try {
+      const res = await controlApiClient.dismissStudioStorageWarning();
+      setMediaStats(res.mediaStats);
+      setShowStorageReviewModal(false);
+      notify(
+        isEn
+          ? 'Cleanup canceled. All media files are preserved.'
+          : 'Pembersihan dibatalkan. Seluruh file media tetap dipertahankan.',
+        'info'
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal membatalkan peringatan penyimpanan.',
+        'error'
+      );
+    }
+  };
+
+  const handleApproveMediaCleanup = async () => {
+    if (demoMode || selectedCleanupIds.length === 0) return;
+    setStorageReviewSubmitting(true);
+    try {
+      const res = await controlApiClient.approveStudioMediaCleanup(selectedCleanupIds);
+      setMediaStats(res.mediaStats);
+      setSelectedCleanupIds(res.mediaStats.cleanupPreview.items.map((item) => item.recordId));
+      setShowStorageReviewModal(false);
+      if (selectedChatId) {
+        void loadMessagesForChat(selectedChatId);
+      }
+      await loadConversations();
+      notify(
+        isEn
+          ? `Removed ${res.deletedCount} media file(s) (${formatFileSize(res.freedBytes) || '0 B'} freed). All message text & metadata preserved.`
+          : `${res.deletedCount} file media dibersihkan (${formatFileSize(res.freedBytes) || '0 B'} dibebaskan). Seluruh teks pesan & metadata tetap tersimpan.`,
+        'success'
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal membersihkan media yang disetujui.',
+        'error'
+      );
+    } finally {
+      setStorageReviewSubmitting(false);
+    }
+  };
+
   const handleRetryMedia = async (msg: StudioMessageRecord) => {
     if (demoMode || !selectedChatId) return;
     setRetryingMediaIds((prev) => ({ ...prev, [msg.id]: true }));
@@ -560,11 +635,13 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     const mediaUrl = rawMediaUrl && !brokenMediaIds[msg.id] ? rawMediaUrl : null;
     const downloadUrl = resolveMediaUrl(msg, true);
     const isMedia = isMessageKindMedia(msg.messageKind);
+    const isRetentionRemoved = msg.mediaDownloadStatus === 'RETENTION_REMOVED';
     const sizeText = formatFileSize(msg.mediaSizeBytes);
     const canRetryMedia =
       !demoMode &&
       isMedia &&
       !msg.isViewOnce &&
+      !isRetentionRemoved &&
       (msg.mediaDownloadStatus === 'FAILED' || msg.mediaDownloadStatus === 'SKIPPED');
     const isRetrying = Boolean(retryingMediaIds[msg.id]);
 
@@ -704,18 +781,22 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                   ? isEn
                     ? 'Failed to load image/media preview from local storage.'
                     : 'Gagal memuat pratinjau media dari penyimpanan lokal.'
-                  : msg.mediaUnavailableReason ||
-                    (msg.mediaAvailability === 'PENDING'
-                      ? isEn
-                        ? 'Downloading media into local archive...'
-                        : 'Mengunduh media ke arsip lokal...'
-                      : msg.mediaAvailability === 'EXPIRED'
+                  : isRetentionRemoved
+                    ? isEn
+                      ? 'Media removed per retention policy · metadata preserved.'
+                      : 'Media telah dibersihkan sesuai kebijakan retensi · metadata tersimpan.'
+                    : msg.mediaUnavailableReason ||
+                      (msg.mediaAvailability === 'PENDING'
                         ? isEn
-                          ? 'Media expired and is no longer stored locally.'
-                          : 'Media sudah kedaluwarsa dan tidak tersimpan secara lokal.'
-                        : isEn
-                          ? 'Media unavailable in local storage.'
-                          : 'Media tidak tersedia di penyimpanan lokal.')}
+                          ? 'Downloading media into local archive...'
+                          : 'Mengunduh media ke arsip lokal...'
+                        : msg.mediaAvailability === 'EXPIRED'
+                          ? isEn
+                            ? 'Media expired and is no longer stored locally.'
+                            : 'Media sudah kedaluwarsa dan tidak tersimpan secara lokal.'
+                          : isEn
+                            ? 'Media unavailable in local storage.'
+                            : 'Media tidak tersedia di penyimpanan lokal.')}
               </p>
               {canRetryMedia && (
                 <button
@@ -881,6 +962,57 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           </button>
         </div>
       )}
+
+      {!demoMode &&
+        mediaStats &&
+        (mediaStats.warning?.level === 'NEAR_LIMIT' || mediaStats.warning?.level === 'FULL') &&
+        !mediaStats.warning.dismissedAtMs && (
+          <div
+            role="alert"
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[12px] ${
+              mediaStats.warning.level === 'FULL'
+                ? 'border-amber-500/45 bg-amber-500/12 text-amber-950 dark:text-amber-100'
+                : 'border-[var(--md-primary)]/40 bg-[var(--md-primary)]/10 text-[var(--md-on-surface)]'
+            }`}
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-semibold">
+                  {mediaStats.warning.level === 'FULL'
+                    ? isEn
+                      ? 'Studio media storage is full'
+                      : 'Penyimpanan media Studio penuh'
+                    : isEn
+                      ? 'Studio media storage is nearly full'
+                      : 'Penyimpanan media Studio hampir penuh'}
+                </p>
+                <p className="text-[11.5px] opacity-85">
+                  {mediaStats.warning.reason ||
+                    (isEn
+                      ? 'No files were deleted automatically. Review and approve media cleanup to free space.'
+                      : 'Tidak ada file yang dihapus otomatis. Tinjau dan setujui pembersihan media untuk memberi ruang.')}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDismissStorageWarning()}
+                className="min-h-[34px] rounded-lg border border-current/25 px-2.5 text-[11.5px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                {isEn ? 'Cancel' : 'Batalkan'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openStorageReview()}
+                className="min-h-[34px] rounded-lg bg-[var(--md-primary)] px-3 text-[11.5px] font-semibold text-[var(--md-on-primary)]"
+              >
+                {isEn ? 'Review Media' : 'Tinjau Media'}
+              </button>
+            </div>
+          </div>
+        )}
 
       {demoMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--md-primary)]/30 bg-[var(--md-primary)]/[0.07] px-3.5 py-2 text-[12px] text-[var(--md-on-surface)]">
@@ -1443,11 +1575,40 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
               </div>
 
               {mediaStats && (
-                <p className="text-[11px] text-[var(--md-on-surface-variant)] tabular-nums">
-                  {isEn ? 'Storage used' : 'Penyimpanan terpakai'}: {formatFileSize(mediaStats.usedBytes) || '0 B'} ·{' '}
-                  {mediaStats.savedCount} {isEn ? 'saved' : 'tersimpan'} · {mediaStats.queuedCount}{' '}
-                  {isEn ? 'queued' : 'antre'} · {mediaStats.failedCount} {isEn ? 'failed' : 'gagal'}
-                </p>
+                <div className="space-y-2 rounded-xl border border-[var(--md-outline-variant)]/45 bg-black/[0.025] p-2.5 dark:bg-white/[0.03]">
+                  <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--md-on-surface)]">
+                      <HardDrive className="h-3.5 w-3.5 text-[var(--md-primary)]" />
+                      {formatFileSize(mediaStats.usedBytes) || '0 B'} /{' '}
+                      {formatFileSize(mediaStats.maxBytes) || `${mediaSettingsDraft.maxMediaStorageMb} MB`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={demoMode}
+                      onClick={() => void openStorageReview()}
+                      className="rounded-lg border border-[var(--md-primary)]/40 px-2 py-0.5 font-semibold text-[var(--md-primary)] hover:bg-[var(--md-primary)]/10 disabled:opacity-50"
+                    >
+                      {isEn ? 'Review Media' : 'Tinjau Media'}
+                    </button>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        mediaStats.usageRatio >= 1
+                          ? 'bg-rose-500'
+                          : mediaStats.usageRatio >= 0.85
+                            ? 'bg-amber-500'
+                            : 'bg-[var(--md-primary)]'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.round(mediaStats.usageRatio * 100))}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--md-on-surface-variant)] tabular-nums">
+                    {mediaStats.savedCount} {isEn ? 'saved' : 'tersimpan'} · {mediaStats.queuedCount}{' '}
+                    {isEn ? 'queued' : 'antre'} · {mediaStats.failedCount} {isEn ? 'failed' : 'gagal'} ·{' '}
+                    {mediaStats.retentionRemovedCount} {isEn ? 'cleaned' : 'retensi'}
+                  </p>
+                </div>
               )}
 
               {historySyncStatus && (
@@ -1484,6 +1645,214 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                   {isEn ? 'Save' : 'Simpan'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showStorageReviewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Review Studio Media Storage' : 'Tinjau Penyimpanan Media Studio'}
+        >
+          <div className="liquid-card w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[16px] font-semibold">
+                  {isEn ? 'Review Media Storage' : 'Tinjau Media Studio'}
+                </h3>
+                <p className="mt-0.5 text-[12px] text-[var(--md-on-surface-variant)]">
+                  {isEn
+                    ? 'Only media files you approve will be removed. All message text, captions, senders, timestamps, and metadata stay preserved.'
+                    : 'Hanya file media yang Anda setujui yang akan dihapus. Seluruh teks pesan, caption, pengirim, waktu, dan metadata tetap tersimpan.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleDismissStorageWarning()}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                aria-label={isEn ? 'Cancel' : 'Batalkan'}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {storageReviewLoading || !mediaStats ? (
+              <p className="py-6 text-center text-[12.5px] text-[var(--md-on-surface-variant)]">
+                {isEn ? 'Loading storage details...' : 'Memuat rincian penyimpanan media...'}
+              </p>
+            ) : (
+              <>
+                <div className="space-y-2 rounded-xl border border-[var(--md-outline-variant)]/45 bg-black/[0.025] p-3 text-[12px] dark:bg-white/[0.03]">
+                  <div className="flex items-center justify-between gap-2 tabular-nums">
+                    <span className="font-medium">
+                      {isEn ? 'Used / Capacity' : 'Terpakai / Kapasitas'}
+                    </span>
+                    <span className="font-semibold">
+                      {formatFileSize(mediaStats.usedBytes) || '0 B'} /{' '}
+                      {formatFileSize(mediaStats.maxBytes) || '0 B'}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                    <div
+                      className={`h-full rounded-full ${
+                        mediaStats.usageRatio >= 1
+                          ? 'bg-rose-500'
+                          : mediaStats.usageRatio >= 0.85
+                            ? 'bg-amber-500'
+                            : 'bg-[var(--md-primary)]'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.round(mediaStats.usageRatio * 100))}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11.5px] text-[var(--md-on-surface-variant)] tabular-nums">
+                    <span>
+                      {isEn ? 'Saved media' : 'Media tersimpan'}: {mediaStats.savedCount}
+                    </span>
+                    <span>
+                      {isEn ? 'Policy' : 'Kebijakan'}: {retention.maxAgeDays}{' '}
+                      {isEn ? 'days' : 'hari'}
+                    </span>
+                    <span>
+                      {isEn ? 'Oldest media' : 'Media tertua'}:{' '}
+                      {mediaStats.oldestMediaAtMs
+                        ? new Date(mediaStats.oldestMediaAtMs).toLocaleDateString()
+                        : '-'}
+                    </span>
+                    <span>
+                      {isEn ? 'Selected to free' : 'Estimasi ruang bebas'}:{' '}
+                      {formatFileSize(
+                        mediaStats.cleanupPreview.items
+                          .filter((it) => selectedCleanupIds.includes(it.recordId))
+                          .reduce((acc, it) => acc + it.sizeBytes, 0)
+                      ) || '0 B'}
+                    </span>
+                  </div>
+                  {mediaStats.breakdownByKind.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {mediaStats.breakdownByKind.map((b) => (
+                        <span
+                          key={b.kind}
+                          className="rounded-md bg-black/[0.05] px-2 py-0.5 text-[10.5px] font-medium tabular-nums dark:bg-white/[0.07]"
+                        >
+                          {b.kind.replace('_', ' ')}: {b.count} ({formatFileSize(b.bytes) || '0 B'})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {mediaStats.cleanupPreview.items.length === 0 ? (
+                  <p className="py-4 text-center text-[12px] text-[var(--md-on-surface-variant)]">
+                    {isEn
+                      ? 'No Studio-owned media files available for cleanup.'
+                      : 'Tidak ada file media milik Studio yang dapat dibersihkan.'}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11.5px]">
+                      <span className="font-medium text-[var(--md-on-surface-variant)]">
+                        {isEn
+                          ? `Oldest media first (${selectedCleanupIds.length}/${mediaStats.cleanupPreview.items.length} selected)`
+                          : `Urutan terlama lebih dulu (${selectedCleanupIds.length}/${mediaStats.cleanupPreview.items.length} dipilih)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCleanupIds((prev) =>
+                            prev.length === mediaStats.cleanupPreview.items.length
+                              ? []
+                              : mediaStats.cleanupPreview.items.map((it) => it.recordId)
+                          )
+                        }
+                        className="font-semibold text-[var(--md-primary)] hover:underline"
+                      >
+                        {selectedCleanupIds.length === mediaStats.cleanupPreview.items.length
+                          ? isEn
+                            ? 'Deselect all'
+                            : 'Batal pilih semua'
+                          : isEn
+                            ? 'Select all'
+                            : 'Pilih semua'}
+                      </button>
+                    </div>
+                    <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-[var(--md-outline-variant)]/45 p-1.5">
+                      {mediaStats.cleanupPreview.items.map((item) => {
+                        const checked = selectedCleanupIds.includes(item.recordId);
+                        return (
+                          <button
+                            key={item.recordId}
+                            type="button"
+                            onClick={() =>
+                              setSelectedCleanupIds((prev) =>
+                                checked
+                                  ? prev.filter((id) => id !== item.recordId)
+                                  : [...prev, item.recordId]
+                              )
+                            }
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors ${
+                              checked
+                                ? 'bg-[var(--md-primary)]/10 text-[var(--md-on-surface)]'
+                                : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                            }`}
+                          >
+                            {checked ? (
+                              <CheckSquare className="h-4 w-4 shrink-0 text-[var(--md-primary)]" />
+                            ) : (
+                              <Square className="h-4 w-4 shrink-0 text-[var(--md-on-surface-variant)]" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium">
+                                {item.fileName || item.messageKind.replace('_', ' ')}
+                              </p>
+                              <p className="truncate text-[11px] text-[var(--md-on-surface-variant)] tabular-nums">
+                                {item.chatName} · {new Date(item.timestampMs).toLocaleDateString()} ·{' '}
+                                {formatFileSize(item.sizeBytes) || '0 B'}
+                                {item.olderThanRetention
+                                  ? isEn
+                                    ? ' · Past retention'
+                                    : ' · Melewati retensi'
+                                  : ''}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={storageReviewSubmitting}
+                onClick={() => void handleDismissStorageWarning()}
+                className="min-h-[40px] rounded-xl border border-[var(--md-outline-variant)]/60 px-3.5 text-[12.5px] font-medium disabled:opacity-50"
+              >
+                {isEn ? 'Cancel' : 'Batalkan'}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  storageReviewLoading ||
+                  storageReviewSubmitting ||
+                  selectedCleanupIds.length === 0
+                }
+                onClick={() => void handleApproveMediaCleanup()}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 text-[12.5px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {storageReviewSubmitting
+                  ? isEn
+                    ? 'Removing...'
+                    : 'Membersihkan...'
+                  : isEn
+                    ? 'Approve Deletion'
+                    : 'Setujui Penghapusan'}
+              </button>
             </div>
           </div>
         </div>

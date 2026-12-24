@@ -1118,14 +1118,28 @@ export class MessageMonitor {
     this.schedulePersistedCacheSave();
   }
 
-  getCachedMessage(
+  private normalizeComparableCacheJid(jid: string | null | undefined): string {
+    const raw = String(jid ?? '').trim();
+    if (!raw) return '';
+    if (isGroupTransportJid(raw)) return raw.toLowerCase();
+    try {
+      return jidNormalizedUser(raw).toLowerCase();
+    } catch {
+      return raw.toLowerCase();
+    }
+  }
+
+  inspectCacheLookup(
     messageId: string | null | undefined,
-    options?: { expectedRemoteJid?: string; maxAgeMs?: number }
-  ): CachedAuditMessage | null {
+    options?: { expectedRemoteJid?: string; expectedRemoteJidAlt?: string; maxAgeMs?: number }
+  ): {
+    entry: CachedAuditMessage | null;
+    missReason: 'HIT' | 'NOT_IN_CACHE' | 'EXPIRED' | 'NO_MEDIA_PAYLOAD' | 'JID_MISMATCH';
+  } {
     const cleanId = String(messageId ?? '').trim();
-    if (!cleanId) return null;
+    if (!cleanId) return { entry: null, missReason: 'NOT_IN_CACHE' };
     const entry = this.messageCache.get(cleanId);
-    if (!entry) return null;
+    if (!entry) return { entry: null, missReason: 'NOT_IN_CACHE' };
 
     if (typeof options?.maxAgeMs === 'number' && Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0) {
       const referenceMs =
@@ -1134,36 +1148,36 @@ export class MessageMonitor {
           : entry.timestampMs ?? 0;
       if (referenceMs <= 0 || Date.now() - referenceMs > options.maxAgeMs) {
         this.messageCache.delete(cleanId);
-        return null;
+        return { entry: null, missReason: 'EXPIRED' };
       }
     }
 
     if (options?.expectedRemoteJid) {
-      const expectedRaw = options.expectedRemoteJid.trim();
-      const entryRaw = entry.remoteJid.trim();
-      if (!expectedRaw || !entryRaw) return null;
-      let expectedNorm = expectedRaw.toLowerCase();
-      let entryNorm = entryRaw.toLowerCase();
-      if (!isGroupTransportJid(expectedRaw)) {
-        try {
-          expectedNorm = jidNormalizedUser(expectedRaw).toLowerCase();
-        } catch {
-          // keep lowercased raw
-        }
+      const expectedCandidates = [
+        this.normalizeComparableCacheJid(options.expectedRemoteJid),
+        this.normalizeComparableCacheJid(options.expectedRemoteJidAlt),
+      ].filter(Boolean);
+      const entryCandidates = [
+        this.normalizeComparableCacheJid(entry.remoteJid),
+        this.normalizeComparableCacheJid(entry.rawMessage?.key?.remoteJidAlt),
+      ].filter(Boolean);
+      if (expectedCandidates.length === 0 || entryCandidates.length === 0) {
+        return { entry: null, missReason: 'JID_MISMATCH' };
       }
-      if (!isGroupTransportJid(entryRaw)) {
-        try {
-          entryNorm = jidNormalizedUser(entryRaw).toLowerCase();
-        } catch {
-          // keep lowercased raw
-        }
-      }
-      if (expectedNorm !== entryNorm) {
-        return null;
+      const matched = expectedCandidates.some((e) => entryCandidates.includes(e));
+      if (!matched) {
+        return { entry: null, missReason: 'JID_MISMATCH' };
       }
     }
 
-    return entry;
+    return { entry, missReason: 'HIT' };
+  }
+
+  getCachedMessage(
+    messageId: string | null | undefined,
+    options?: { expectedRemoteJid?: string; expectedRemoteJidAlt?: string; maxAgeMs?: number }
+  ): CachedAuditMessage | null {
+    return this.inspectCacheLookup(messageId, options).entry;
   }
 
   pruneExpiredCachedMessages(maxAgeMs: number): number {

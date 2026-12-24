@@ -62,6 +62,15 @@ export interface QuotedReplyReference {
   quotedMessage?: proto.IMessage | null;
 }
 
+export type RvoCanonicalOutcomeCode =
+  | 'SUCCESS'
+  | 'INCOMPLETE_PAYLOAD'
+  | 'MEDIA_UNAVAILABLE'
+  | 'UNSUPPORTED'
+  | 'INVALID_REPLY_CONTEXT'
+  | 'DOWNLOAD_FAILED'
+  | 'PRIVACY_RESTRICTED';
+
 export interface RvoExecutionResult {
   ok: boolean;
   status:
@@ -76,6 +85,8 @@ export interface RvoExecutionResult {
     | 'SEND_FAILED'
     | 'DUPLICATE_IN_FLIGHT'
     | 'INVALID_CONTEXT';
+  outcomeCode?: RvoCanonicalOutcomeCode;
+  cacheMissReason?: 'HIT' | 'NOT_IN_CACHE' | 'EXPIRED' | 'NO_MEDIA_PAYLOAD' | 'JID_MISMATCH' | 'RESTART_NO_MEDIA_PAYLOAD';
   fromCache?: boolean;
   resolvedFrom?: 'MEDIA_INDEX' | 'MESSAGE_CACHE' | 'QUOTED_PAYLOAD';
   mediaKind?: RvoSupportedMediaKind;
@@ -94,7 +105,8 @@ export interface RvoExecutionDeps {
     StoryAndMediaHandler,
     'readCapturedMediaBufferById' | 'downloadViewOnceMediaForRvo'
   >;
-  messageMonitor: Pick<MessageMonitor, 'getCachedMessage'>;
+  messageMonitor: Pick<MessageMonitor, 'getCachedMessage'> &
+    Partial<Pick<MessageMonitor, 'inspectCacheLookup'>>;
   logger: StructuredBotLogger;
   patchStats: (updater: (prev: BotActivityStats) => BotActivityStats) => void;
   rememberSentId: (id: string | undefined | null) => void;
@@ -155,6 +167,14 @@ function jidsMatchChat(a: string | null | undefined, b: string | null | undefine
   const normB = normalizeComparableJid(b);
   if (!normA || !normB) return false;
   return normA === normB;
+}
+
+function jidsMatchChatWithAlt(
+  target: string | null | undefined,
+  primary: string | null | undefined,
+  alt: string | null | undefined
+): boolean {
+  return jidsMatchChat(target, primary) || (Boolean(alt) && jidsMatchChat(target, alt));
 }
 
 function extractUserDigits(jid: string | null | undefined): string {
@@ -412,6 +432,8 @@ function getRvoMessages(lang: BotLanguage, prefix: string) {
       disabled: 'View Once feature is currently disabled. Enable it in Bot Features or via #set viewonce on.',
       noReply: `Reply to a View Once message with ${displayPrefix}rvo to process its media.`,
       notFound: 'Media was not found or is no longer accessible.',
+      incomplete:
+        'WhatsApp did not provide a complete media payload for this View Once reply (or the original message is no longer cached).',
       notViewOnce: 'The replied message is not a View Once media message.',
       unsupported: 'This media format is not supported yet.',
       failed: 'Failed to process media. Please try again while the message is still available.',
@@ -421,6 +443,8 @@ function getRvoMessages(lang: BotLanguage, prefix: string) {
     disabled: 'Fitur View Once sedang nonaktif. Aktifkan di Fitur Bot atau lewat #set viewonce on.',
     noReply: `Balas pesan View Once dengan ${displayPrefix}rvo untuk memproses medianya.`,
     notFound: 'Media tidak ditemukan atau sudah tidak dapat diakses.',
+    incomplete:
+      'WhatsApp tidak menyertakan payload media lengkap pada reply View Once ini (atau pesan asli sudah tidak ada di cache lokal).',
     notViewOnce: 'Pesan yang dibalas bukan media View Once.',
     unsupported: 'Format media ini belum didukung.',
     failed: 'Gagal memproses media. Silakan coba kembali jika pesan masih tersedia.',
@@ -499,48 +523,85 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
   const copy = getRvoMessages(lang, prefix);
   const remoteJid = String(msg.key?.remoteJid ?? '').trim();
 
+  const remoteJidAlt = String(msg.key?.remoteJidAlt ?? '').trim() || undefined;
+
   if (!remoteJid || remoteJid === 'status@broadcast' || !remoteJid.includes('@')) {
-    return { ok: false, status: 'INVALID_CONTEXT' };
+    return { ok: false, status: 'INVALID_CONTEXT', outcomeCode: 'INVALID_REPLY_CONTEXT' };
   }
 
   if (!config.viewOnce) {
     await sendSafeTextReply(sock, remoteJid, copy.disabled, msg, rememberSentId, patchStats);
-    return { ok: false, status: 'DISABLED', replyText: copy.disabled };
+    return {
+      ok: false,
+      status: 'DISABLED',
+      outcomeCode: 'PRIVACY_RESTRICTED',
+      replyText: copy.disabled,
+    };
   }
 
   const quotedRef = extractQuotedReplyRef(msg);
   if (!quotedRef) {
     await sendSafeTextReply(sock, remoteJid, copy.noReply, msg, rememberSentId, patchStats);
-    return { ok: false, status: 'NO_REPLY', replyText: copy.noReply };
+    return {
+      ok: false,
+      status: 'NO_REPLY',
+      outcomeCode: 'INVALID_REPLY_CONTEXT',
+      replyText: copy.noReply,
+    };
   }
 
   // Strictly prevent cross-chat resolution when quoted context names a different chat
-  if (quotedRef.remoteJid && !jidsMatchChat(quotedRef.remoteJid, remoteJid)) {
+  // (allowing same-chat LID <-> PN remoteJidAlt pairing attached to this exact message).
+  if (quotedRef.remoteJid && !jidsMatchChatWithAlt(quotedRef.remoteJid, remoteJid, remoteJidAlt)) {
     logger.push(
       'WARN',
       'VIEW_ONCE',
       'RVO ditolak: chat ID pesan yang dibalas tidak cocok dengan chat perintah.'
     );
     await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-    return { ok: false, status: 'NOT_FOUND', replyText: copy.notFound };
+    return {
+      ok: false,
+      status: 'NOT_FOUND',
+      outcomeCode: 'MEDIA_UNAVAILABLE',
+      replyText: copy.notFound,
+    };
   }
 
   const stanzaId = quotedRef.stanzaId;
   const cmdId = String(msg.key?.id ?? '').trim();
   const dedupKey = `${botId}:${remoteJid}:${cmdId || stanzaId || 'anon'}`;
   if (inFlightKeys.has(dedupKey)) {
-    return { ok: false, status: 'DUPLICATE_IN_FLIGHT' };
+    return { ok: false, status: 'DUPLICATE_IN_FLIGHT', outcomeCode: 'INVALID_REPLY_CONTEXT' };
   }
 
   inFlightKeys.add(dedupKey);
   try {
-    // 1. Check message cache with strict chat ID & TTL validation (non-throwing metadata check)
+    // 1. Check message cache with strict chat ID (plus same-message remoteJidAlt) & TTL validation
     let cachedEntry: CachedAuditMessage | null = null;
+    let cacheMissReason:
+      | 'HIT'
+      | 'NOT_IN_CACHE'
+      | 'EXPIRED'
+      | 'NO_MEDIA_PAYLOAD'
+      | 'JID_MISMATCH'
+      | 'RESTART_NO_MEDIA_PAYLOAD' = 'NOT_IN_CACHE';
     if (stanzaId) {
-      cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
-        expectedRemoteJid: remoteJid,
-        maxAgeMs: cacheMaxAgeMs,
-      });
+      if (typeof messageMonitor.inspectCacheLookup === 'function') {
+        const lookup = messageMonitor.inspectCacheLookup(stanzaId, {
+          expectedRemoteJid: remoteJid,
+          expectedRemoteJidAlt: remoteJidAlt,
+          maxAgeMs: cacheMaxAgeMs,
+        });
+        cachedEntry = lookup.entry;
+        cacheMissReason = lookup.missReason;
+      } else {
+        cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
+          expectedRemoteJid: remoteJid,
+          expectedRemoteJidAlt: remoteJidAlt,
+          maxAgeMs: cacheMaxAgeMs,
+        });
+        cacheMissReason = cachedEntry ? 'HIT' : 'NOT_IN_CACHE';
+      }
     }
 
     // 2. Check existing persistent media index first (reuse stored View Once media when valid)
@@ -548,6 +609,12 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
     const cachedInfo = cachedEntry?.rawMessage?.message
       ? unwrapViewOnceMessage(cachedEntry.rawMessage.message)
       : null;
+
+    if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
+      cacheMissReason = 'NO_MEDIA_PAYLOAD';
+    } else if (cachedEntry && cachedInfo && !cachedInfo.unwrapped && !cachedInfo.kind) {
+      cacheMissReason = 'RESTART_NO_MEDIA_PAYLOAD';
+    }
 
     if (stanzaId) {
       const indexed = storyHandler.readCapturedMediaBufferById(stanzaId);
@@ -558,7 +625,9 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
           maxAgeMs: undefined,
         });
         const crossChatConflict = Boolean(
-          crossChatEntry && !jidsMatchChat(crossChatEntry.remoteJid, remoteJid)
+          crossChatEntry &&
+            !jidsMatchChatWithAlt(crossChatEntry.remoteJid, remoteJid, remoteJidAlt) &&
+            !jidsMatchChatWithAlt(crossChatEntry.rawMessage?.key?.remoteJidAlt, remoteJid, remoteJidAlt)
         );
         const allowedSource = item.source === 'VIEW_ONCE' || Boolean(cachedEntry);
         const senderOk = isSenderCompatible(item.senderJid, quotedRef.participant);
@@ -596,6 +665,7 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
             return {
               ok: true,
               status: 'SENT',
+              outcomeCode: 'SUCCESS',
               fromCache: true,
               resolvedFrom: 'MEDIA_INDEX',
               mediaKind: item.kind,
@@ -608,7 +678,12 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
             );
             logger.push('ERROR', 'VIEW_ONCE', `RVO gagal mengirim media (cache): ${reason}`);
             await sendSafeTextReply(sock, remoteJid, copy.failed, msg, rememberSentId, patchStats);
-            return { ok: false, status: 'SEND_FAILED', replyText: copy.failed };
+            return {
+              ok: false,
+              status: 'SEND_FAILED',
+              outcomeCode: 'DOWNLOAD_FAILED',
+              replyText: copy.failed,
+            };
           }
         }
       }
@@ -645,17 +720,28 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
       logger.push(
         'INFO',
         'VIEW_ONCE',
-        'RVO tidak menemukan pesan sumber di cache, media index, maupun payload reply.'
+        `RVO tidak menemukan pesan sumber di cache, media index, maupun payload reply (cacheReason=${cacheMissReason}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-      return { ok: false, status: 'NOT_FOUND', replyText: copy.notFound };
+      return {
+        ok: false,
+        status: 'NOT_FOUND',
+        outcomeCode: 'MEDIA_UNAVAILABLE',
+        cacheMissReason,
+        replyText: copy.notFound,
+      };
     }
 
     // Check View Once flag (either on chosen payload or on companion source)
     const isViewOnce = Boolean(info.isViewOnce || cachedInfo?.isViewOnce || quotedInfo?.isViewOnce);
     if (!isViewOnce) {
       await sendSafeTextReply(sock, remoteJid, copy.notViewOnce, msg, rememberSentId, patchStats);
-      return { ok: false, status: 'NOT_VIEW_ONCE', replyText: copy.notViewOnce };
+      return {
+        ok: false,
+        status: 'NOT_VIEW_ONCE',
+        outcomeCode: 'UNSUPPORTED',
+        replyText: copy.notViewOnce,
+      };
     }
 
     if (!info.kind) {
@@ -665,17 +751,30 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
         `RVO format media belum didukung (contentType=${info.contentType || 'unknown'}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.unsupported, msg, rememberSentId, patchStats);
-      return { ok: false, status: 'UNSUPPORTED_MEDIA', replyText: copy.unsupported };
+      return {
+        ok: false,
+        status: 'UNSUPPORTED_MEDIA',
+        outcomeCode: 'UNSUPPORTED',
+        replyText: copy.unsupported,
+      };
     }
 
     if (!info.hasMediaPayload) {
       logger.push(
         'WARN',
         'VIEW_ONCE',
-        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}).`
+        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}).`
       );
-      await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-      return { ok: false, status: 'INCOMPLETE_PAYLOAD', replyText: copy.notFound };
+      await sendSafeTextReply(sock, remoteJid, copy.incomplete, msg, rememberSentId, patchStats);
+      return {
+        ok: false,
+        status: 'INCOMPLETE_PAYLOAD',
+        outcomeCode: 'INCOMPLETE_PAYLOAD',
+        cacheMissReason,
+        resolvedFrom,
+        mediaKind: info.kind,
+        replyText: copy.incomplete,
+      };
     }
 
     // 4. Download via existing StoryAndMediaHandler pipeline (reuses retry, reuploadRequest, temp cleanup, media index)
@@ -710,6 +809,7 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
       return {
         ok: false,
         status: dlRes.nonMedia ? 'UNSUPPORTED_MEDIA' : 'DOWNLOAD_FAILED',
+        outcomeCode: dlRes.nonMedia ? 'UNSUPPORTED' : 'DOWNLOAD_FAILED',
         resolvedFrom,
         mediaKind: info.kind,
         replyText: userMsg,
@@ -757,6 +857,7 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
       return {
         ok: true,
         status: 'SENT',
+        outcomeCode: 'SUCCESS',
         fromCache: Boolean(dlRes.fromCache),
         resolvedFrom,
         mediaKind: downloaded.item.kind as RvoSupportedMediaKind,
@@ -772,6 +873,7 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
       return {
         ok: false,
         status: 'SEND_FAILED',
+        outcomeCode: 'DOWNLOAD_FAILED',
         resolvedFrom,
         mediaKind: downloaded.item.kind as RvoSupportedMediaKind,
         replyText: copy.failed,

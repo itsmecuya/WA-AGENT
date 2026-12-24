@@ -3212,7 +3212,8 @@ export type StudioMediaDownloadStatus =
   | 'DOWNLOADING'
   | 'SAVED'
   | 'SKIPPED'
-  | 'FAILED';
+  | 'FAILED'
+  | 'RETENTION_REMOVED';
 
 export interface StudioReaction {
   emoji: string;
@@ -3313,11 +3314,63 @@ export interface StudioReadReceiptPolicy {
   autoReadStatusEnabled: boolean;
 }
 
+export type StudioStorageWarningLevel = 'NONE' | 'NEAR_LIMIT' | 'FULL';
+
+export interface StudioStorageWarningState {
+  level: StudioStorageWarningLevel;
+  dismissedAtMs?: number;
+  lastTriggeredAtMs?: number;
+  reason?: string;
+}
+
+export interface StudioMediaStorageKindUsage {
+  kind: StudioMessageKind;
+  count: number;
+  bytes: number;
+}
+
+export interface StudioStorageCleanupCandidate {
+  recordId: string;
+  chatId: string;
+  chatName: string;
+  messageId: string;
+  messageKind: StudioMessageKind;
+  fileName?: string;
+  sizeBytes: number;
+  timestampMs: number;
+  olderThanRetention: boolean;
+}
+
+export interface StudioStorageCleanupPreview {
+  candidateCount: number;
+  estimatedBytesFreed: number;
+  oldestDateMs?: number;
+  newestDateMs?: number;
+  byKind: StudioMediaStorageKindUsage[];
+  items: StudioStorageCleanupCandidate[];
+}
+
 export interface StudioMediaStorageStats {
   usedBytes: number;
+  maxBytes: number;
+  usageRatio: number;
   savedCount: number;
   queuedCount: number;
   failedCount: number;
+  retentionRemovedCount: number;
+  unavailableCount: number;
+  oldestMediaAtMs?: number;
+  breakdownByKind: StudioMediaStorageKindUsage[];
+  warning: StudioStorageWarningState;
+  cleanupPreview: StudioStorageCleanupPreview;
+}
+
+export interface StudioMediaCleanupApprovalResponse {
+  deletedCount: number;
+  freedBytes: number;
+  skippedCount: number;
+  preservedMessagesCount: number;
+  mediaStats: StudioMediaStorageStats;
 }
 
 export interface StudioConversationsResponse {

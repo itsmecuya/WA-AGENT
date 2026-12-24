@@ -125,8 +125,11 @@ import type {
   StudioConversationSummary,
   StudioConversationsResponse,
   StudioFilterCategory,
+  StudioMediaCleanupApprovalResponse,
+  StudioMediaStorageStats,
   StudioMessagesResponse,
   StudioRetentionPolicy,
+  StudioStorageCleanupPreview,
   QrGenerationRecord,
   RemoteAuditEntry,
   RemoteControlStatusSnapshot,
@@ -1005,6 +1008,21 @@ export const controlApiClient = {
     }>('/api/bot/studio/media-settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    }),
+  getStudioStorageCleanupPreview: () =>
+    apiJson<{
+      mediaStats: StudioMediaStorageStats;
+      cleanupPreview: StudioStorageCleanupPreview;
+    }>('/api/bot/studio/storage/cleanup-preview'),
+  dismissStudioStorageWarning: () =>
+    apiJson<{ ok: boolean; mediaStats: StudioMediaStorageStats }>(
+      '/api/bot/studio/storage/warning/dismiss',
+      { method: 'POST' }
+    ),
+  approveStudioMediaCleanup: (recordIds: string[]) =>
+    apiJson<StudioMediaCleanupApprovalResponse>('/api/bot/studio/storage/cleanup/approve', {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true, recordIds }),
     }),
   retryStudioMediaDownload: (recordId: string) =>
     apiJson<{

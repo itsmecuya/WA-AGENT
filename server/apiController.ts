@@ -4544,7 +4544,8 @@ export function createBotApiRouter(
   router.put('/bot/studio/media-settings', (req: Request, res: Response) => {
     try {
       const body = (req.body ?? {}) as Partial<StudioMediaArchiveSettings>;
-      const updated = resolveRuntime(req).updateStudioMediaSettings({
+      const runtime = resolveRuntime(req);
+      const updated = runtime.updateStudioMediaSettings({
         autoDownloadMedia:
           typeof body.autoDownloadMedia === 'boolean' ? body.autoDownloadMedia : undefined,
         maxMediaFileSizeMb:
@@ -4553,9 +4554,63 @@ export function createBotApiRouter(
           typeof body.maxMediaStorageMb === 'number' ? body.maxMediaStorageMb : undefined,
         allowedMediaKinds: Array.isArray(body.allowedMediaKinds) ? body.allowedMediaKinds : undefined,
       });
-      res.json({ mediaSettings: updated });
+      res.json({ mediaSettings: updated, mediaStats: runtime.getStudioMediaStorageStats() });
     } catch (err) {
       sendRouteError(res, err, 400, 'Gagal menyimpan pengaturan media Studio.');
+    }
+  });
+
+  router.get('/bot/studio/storage/cleanup-preview', (req: Request, res: Response) => {
+    try {
+      const stats = resolveRuntime(req).getStudioMediaStorageStats();
+      res.json({ mediaStats: stats, cleanupPreview: stats.cleanupPreview });
+    } catch (err) {
+      sendRouteError(res, err, 400, 'Gagal memuat pratinjau penyimpanan media Studio.');
+    }
+  });
+
+  router.post('/bot/studio/storage/warning/dismiss', (req: Request, res: Response) => {
+    try {
+      const mediaStats = resolveRuntime(req).dismissStudioStorageWarning();
+      res.json({ ok: true, mediaStats });
+    } catch (err) {
+      sendRouteError(res, err, 400, 'Gagal menutup peringatan penyimpanan media Studio.');
+    }
+  });
+
+  router.post('/bot/studio/storage/cleanup/approve', (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { recordIds?: unknown; confirmed?: unknown };
+      if (body.confirmed !== true) {
+        res.status(400).json({
+          error: 'Persetujuan eksplisit pengguna diperlukan sebelum menghapus file media Studio.',
+        });
+        return;
+      }
+      let recordIds: string[] | undefined;
+      if (body.recordIds !== undefined) {
+        if (!Array.isArray(body.recordIds) || body.recordIds.length === 0) {
+          res.status(400).json({ error: 'Pilih minimal satu file media untuk dibersihkan.' });
+          return;
+        }
+        recordIds = [];
+        for (const rawId of body.recordIds) {
+          const id = String(rawId ?? '').trim();
+          if (!id || id.includes('..') || id.includes('/') || id.includes('\\')) {
+            res.status(400).json({ error: 'Invalid studio media record id.' });
+            return;
+          }
+          recordIds.push(id);
+        }
+      }
+      const result = resolveRuntime(req).approveStudioMediaCleanup({ recordIds });
+      if (!result.ok) {
+        res.status(result.code === 'CLEANUP_IN_PROGRESS' ? 409 : 400).json({ error: result.error });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      sendRouteError(res, err, 400, 'Gagal membersihkan media Studio yang disetujui.');
     }
   });
 

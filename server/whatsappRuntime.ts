@@ -283,6 +283,9 @@ import type {
   StudioConversationsResponse,
   StudioFilterCategory,
   StudioMediaArchiveSettings,
+  StudioMediaCleanupApprovalResponse,
+  StudioMediaStorageStats,
+  StudioStorageCleanupPreview,
   StudioMessagesResponse,
   StudioRetentionPolicy,
   QrGenerationRecord,
@@ -2981,6 +2984,26 @@ export class WhatsAppBotRuntime {
     settings: Partial<StudioMediaArchiveSettings>
   ): StudioMediaArchiveSettings {
     return this.studioArchive.updateMediaSettings(settings);
+  }
+
+  getStudioMediaStorageStats(): StudioMediaStorageStats {
+    return this.studioArchive.getMediaStorageStats();
+  }
+
+  getStudioStorageCleanupPreview(options?: { maxItems?: number }): StudioStorageCleanupPreview {
+    return this.studioArchive.getStorageCleanupPreview(options);
+  }
+
+  dismissStudioStorageWarning(): StudioMediaStorageStats {
+    return this.studioArchive.dismissStorageWarning();
+  }
+
+  approveStudioMediaCleanup(options?: {
+    recordIds?: string[];
+  }):
+    | ({ ok: true } & StudioMediaCleanupApprovalResponse)
+    | { ok: false; code: 'CLEANUP_IN_PROGRESS' | 'INVALID_INPUT'; error: string } {
+    return this.studioArchive.approveMediaCleanup(options);
   }
 
   retryStudioMediaDownload(recordId: string): {

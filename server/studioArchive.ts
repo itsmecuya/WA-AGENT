@@ -31,7 +31,9 @@ import type {
   StudioLocationPayload,
   StudioMediaArchiveSettings,
   StudioMediaAvailability,
+  StudioMediaCleanupApprovalResponse,
   StudioMediaDownloadStatus,
+  StudioMediaStorageKindUsage,
   StudioMediaStorageStats,
   StudioMessageKind,
   StudioMessageRecord,
@@ -40,6 +42,9 @@ import type {
   StudioReaction,
   StudioReadReceiptPolicy,
   StudioRetentionPolicy,
+  StudioStorageCleanupCandidate,
+  StudioStorageCleanupPreview,
+  StudioStorageWarningState,
 } from './types.ts';
 
 export const STUDIO_ARCHIVE_SCHEMA_VERSION = 2;
@@ -82,6 +87,7 @@ interface PersistedStudioArchive {
   botId: string;
   retention: StudioRetentionPolicy;
   mediaSettings?: StudioMediaArchiveSettings;
+  storageWarning?: StudioStorageWarningState;
   historySync?: {
     lastSyncedAtMs?: number;
     syncedMessageCount?: number;
@@ -101,6 +107,7 @@ export interface StudioArchiveCallbacks {
   mediaDownloadMaxAttempts?: number;
   mediaDownloadRetryDelayMs?: number;
   mediaDownloadConcurrency?: number;
+  mediaStorageBudgetBytesOverride?: number;
   fullHistorySyncEnabled?: boolean;
 }
 
@@ -702,6 +709,8 @@ export class StudioArchiveStore {
 
   private retention: StudioRetentionPolicy = { ...DEFAULT_STUDIO_RETENTION };
   private mediaSettings: StudioMediaArchiveSettings = { ...DEFAULT_STUDIO_MEDIA_SETTINGS };
+  private storageWarning: StudioStorageWarningState = { level: 'NONE' };
+  private cleanupInProgress = false;
   private conversations = new Map<string, PersistedConversationMeta>();
   private messagesById = new Map<string, StudioMessageRecord>();
   private updatedAtMs = Date.now();
@@ -755,6 +764,26 @@ export class StudioArchiveStore {
       // Safe additive migration across schema versions without deleting user archive
       this.retention = clampRetention(raw.retention);
       this.mediaSettings = clampMediaSettings(raw.mediaSettings);
+      if (raw.storageWarning && typeof raw.storageWarning === 'object') {
+        const lvl = raw.storageWarning.level;
+        this.storageWarning = {
+          level: lvl === 'FULL' || lvl === 'NEAR_LIMIT' ? lvl : 'NONE',
+          dismissedAtMs:
+            typeof raw.storageWarning.dismissedAtMs === 'number'
+              ? raw.storageWarning.dismissedAtMs
+              : undefined,
+          lastTriggeredAtMs:
+            typeof raw.storageWarning.lastTriggeredAtMs === 'number'
+              ? raw.storageWarning.lastTriggeredAtMs
+              : undefined,
+          reason:
+            typeof raw.storageWarning.reason === 'string'
+              ? raw.storageWarning.reason.slice(0, 240)
+              : undefined,
+        };
+      } else {
+        this.storageWarning = { level: 'NONE' };
+      }
       this.lastSyncedAtMs =
         typeof raw.historySync?.lastSyncedAtMs === 'number' ? raw.historySync.lastSyncedAtMs : undefined;
       this.syncedMessageCount =
@@ -838,6 +867,7 @@ export class StudioArchiveStore {
         botId: this.callbacks.botId,
         retention: this.retention,
         mediaSettings: this.mediaSettings,
+        storageWarning: this.storageWarning,
         historySync: {
           lastSyncedAtMs: this.lastSyncedAtMs,
           syncedMessageCount: this.syncedMessageCount,
@@ -959,49 +989,107 @@ export class StudioArchiveStore {
     return total;
   }
 
-  private enforceMediaStorageBudget(incomingBytes: number): boolean {
-    const budgetBytes = this.mediaSettings.maxMediaStorageMb * 1024 * 1024;
-    if (incomingBytes > budgetBytes) return false;
-    let used = this.getStudioOwnedDiskUsageBytes();
-    if (used + incomingBytes <= budgetBytes) return true;
-
-    // Evict oldest Studio-owned media files first while preserving text/metadata archive.
-    const candidates = Array.from(this.messagesById.values())
-      .filter((r) => Boolean(r.mediaLocalPath) && this.isStudioOwnedPath(r.mediaLocalPath!))
-      .sort((a, b) => a.timestampMs - b.timestampMs || a.archivedAtMs - b.archivedAtMs);
-
-    for (const old of candidates) {
-      if (used + incomingBytes <= budgetBytes) break;
-      const oldPath = old.mediaLocalPath!;
-      let freedSize = 0;
-      try {
-        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), oldPath);
-        if (fs.existsSync(abs)) freedSize = fs.statSync(abs).size;
-      } catch {
-        freedSize = 0;
-      }
-      this.messagesById.set(old.id, {
-        ...old,
-        mediaLocalPath: undefined,
-        mediaAvailability: 'EXPIRED',
-        mediaDownloadStatus: 'SKIPPED',
-        mediaErrorCode: 'STORAGE_LIMIT_EVICTED',
-        mediaUnavailableReason: 'Media dihapus otomatis untuk menjaga batas penyimpanan lokal Studio.',
-      });
-      // Detach any other record pointing to the exact same evicted blob? Keep shared blob if still referenced.
-      let stillReferenced = false;
-      for (const other of this.messagesById.values()) {
-        if (other.mediaLocalPath === oldPath) {
-          stillReferenced = true;
-          break;
-        }
-      }
-      if (!stillReferenced) {
-        this.unlinkStudioMediaIfUnreferenced(oldPath);
-        used = Math.max(0, used - freedSize);
-      }
+  private getStorageBudgetBytes(): number {
+    if (
+      typeof this.callbacks.mediaStorageBudgetBytesOverride === 'number' &&
+      Number.isFinite(this.callbacks.mediaStorageBudgetBytesOverride) &&
+      this.callbacks.mediaStorageBudgetBytesOverride > 0
+    ) {
+      return Math.floor(this.callbacks.mediaStorageBudgetBytesOverride);
     }
-    return used + incomingBytes <= budgetBytes;
+    return this.mediaSettings.maxMediaStorageMb * 1024 * 1024;
+  }
+
+  private setStorageWarning(
+    level: 'NONE' | 'NEAR_LIMIT' | 'FULL',
+    reason?: string,
+    opts?: { preserveDismissed?: boolean }
+  ): void {
+    const prev = this.storageWarning;
+    const sameLevel = prev.level === level;
+    const keepDismissed =
+      level !== 'NONE' &&
+      Boolean(prev.dismissedAtMs) &&
+      (opts?.preserveDismissed === true || sameLevel);
+    const next: StudioStorageWarningState =
+      level === 'NONE'
+        ? { level: 'NONE' }
+        : {
+            level,
+            dismissedAtMs: keepDismissed ? prev.dismissedAtMs : undefined,
+            lastTriggeredAtMs: sameLevel ? prev.lastTriggeredAtMs ?? Date.now() : Date.now(),
+            reason,
+          };
+    const changed =
+      prev.level !== next.level ||
+      prev.dismissedAtMs !== next.dismissedAtMs ||
+      prev.reason !== next.reason;
+    this.storageWarning = next;
+    if (changed) {
+      this.scheduleSave();
+    }
+  }
+
+  private refreshStorageWarningFromUsage(opts?: {
+    incomingBytes?: number;
+    clearDismissedIfDropped?: boolean;
+  }): { usedBytes: number; budgetBytes: number; ratio: number } {
+    const budgetBytes = this.getStorageBudgetBytes();
+    const usedBytes = this.getStudioOwnedDiskUsageBytes();
+    const projectedBytes = usedBytes + Math.max(0, opts?.incomingBytes ?? 0);
+    const ratio = budgetBytes > 0 ? usedBytes / budgetBytes : 0;
+
+    if (usedBytes >= budgetBytes || projectedBytes > budgetBytes) {
+      const reason =
+        projectedBytes > budgetBytes && usedBytes < budgetBytes
+          ? 'Penyimpanan media Studio hampir penuh. Tinjau dan setujui pembersihan media untuk memberi ruang bagi media baru.'
+          : 'Penyimpanan media Studio telah mencapai batas kapasitas. Tidak ada media yang dihapus otomatis.';
+      this.setStorageWarning('FULL', reason, {
+        preserveDismissed: !opts?.clearDismissedIfDropped && this.storageWarning.level === 'FULL',
+      });
+    } else if (usedBytes >= budgetBytes * 0.85) {
+      if (!opts?.clearDismissedIfDropped && this.storageWarning.level === 'FULL') {
+        return { usedBytes, budgetBytes, ratio };
+      }
+      this.setStorageWarning(
+        'NEAR_LIMIT',
+        'Penyimpanan media Studio sudah menggunakan lebih dari 85% kapasitas. Tinjau media jika ingin memberi ruang.',
+        {
+          preserveDismissed:
+            !opts?.clearDismissedIfDropped && this.storageWarning.level === 'NEAR_LIMIT',
+        }
+      );
+    } else if (opts?.clearDismissedIfDropped || this.storageWarning.level !== 'NONE') {
+      this.setStorageWarning('NONE');
+    }
+
+    return { usedBytes, budgetBytes, ratio };
+  }
+
+  /**
+   * Non-destructive storage budget check.
+   * NEVER deletes any existing media file automatically — requires explicit user consent.
+   */
+  private evaluateStorageBudgetForIncoming(
+    incomingBytes: number
+  ): { ok: true } | { ok: false; code: string; reason: string } {
+    const { budgetBytes, usedBytes } = this.refreshStorageWarningFromUsage({
+      incomingBytes,
+    });
+    if (incomingBytes > budgetBytes || usedBytes + incomingBytes > budgetBytes) {
+      this.setStorageWarning(
+        'FULL',
+        'Penyimpanan media Studio penuh. Tinjau dan setujui pembersihan media di Studio untuk memberi ruang.',
+        { preserveDismissed: this.storageWarning.level === 'FULL' }
+      );
+      return {
+        ok: false,
+        code: 'STORAGE_LIMIT_APPROVAL_REQUIRED',
+        reason:
+          'Penyimpanan media Studio penuh. Tidak ada file yang dihapus otomatis — setujui pembersihan media di Studio untuk memberi ruang.',
+      };
+    }
+    return { ok: true };
   }
 
   private persistBlobAndAttach(
@@ -1036,12 +1124,9 @@ export class StudioArchiveStore {
 
     const alreadyExists = fs.existsSync(absPath) && fs.statSync(absPath).size === buffer.length;
     if (!alreadyExists) {
-      if (!this.enforceMediaStorageBudget(buffer.length)) {
-        return {
-          ok: false,
-          code: 'STORAGE_LIMIT',
-          reason: `Batas penyimpanan media Studio (${this.mediaSettings.maxMediaStorageMb} MB) tercapai.`,
-        };
+      const budgetCheck = this.evaluateStorageBudgetForIncoming(buffer.length);
+      if (!budgetCheck.ok) {
+        return budgetCheck;
       }
       const tmpPath = `${absPath}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmpPath, buffer);
@@ -1065,6 +1150,7 @@ export class StudioArchiveStore {
       mediaUnavailableReason: undefined,
     };
     this.messagesById.set(recordId, updated);
+    this.refreshStorageWarningFromUsage();
     this.updatedAtMs = Date.now();
     this.scheduleSave();
     return {
@@ -1079,6 +1165,9 @@ export class StudioArchiveStore {
   private resolveMediaAvailability(record: StudioMessageRecord): StudioMediaAvailability {
     if (!isStudioMediaKind(record.messageKind)) {
       return 'NONE';
+    }
+    if (record.mediaDownloadStatus === 'RETENTION_REMOVED' && !record.mediaLocalPath) {
+      return 'EXPIRED';
     }
     if (record.mediaLocalPath) {
       try {
@@ -1116,6 +1205,15 @@ export class StudioArchiveStore {
   private hydrateRecord(record: StudioMessageRecord): StudioMessageRecord {
     if (!isStudioMediaKind(record.messageKind)) {
       return record;
+    }
+    if (record.mediaDownloadStatus === 'RETENTION_REMOVED' && !record.mediaLocalPath) {
+      return {
+        ...record,
+        mediaAvailability: 'EXPIRED',
+        mediaErrorCode: record.mediaErrorCode || 'RETENTION_REMOVED',
+        mediaUnavailableReason:
+          record.mediaUnavailableReason || 'Media telah dibersihkan sesuai kebijakan retensi.',
+      };
     }
     const liveAvailability = this.resolveMediaAvailability(record);
     if (liveAvailability === record.mediaAvailability) {
@@ -1159,61 +1257,13 @@ export class StudioArchiveStore {
     return { displayName, identityLabel };
   }
 
+  /**
+   * Retention evaluation NEVER deletes message records or media files automatically.
+   * It only refreshes capacity warning state so eligible media appear in the
+   * user-reviewed cleanup preview awaiting explicit approval.
+   */
   private applyRetentionLimits(): void {
-    const now = Date.now();
-    const maxAgeMs = this.retention.maxAgeDays * 24 * 60 * 60 * 1000;
-    const byChat = new Map<string, StudioMessageRecord[]>();
-    const droppedMediaPaths = new Set<string>();
-
-    for (const [id, rec] of this.messagesById.entries()) {
-      if (now - rec.timestampMs > maxAgeMs) {
-        if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
-        this.messagesById.delete(id);
-        continue;
-      }
-      const list = byChat.get(rec.chatId) ?? [];
-      list.push(rec);
-      byChat.set(rec.chatId, list);
-    }
-
-    for (const [chatId, list] of byChat.entries()) {
-      if (list.length > this.retention.maxMessagesPerChat) {
-        list.sort((a, b) => b.timestampMs - a.timestampMs || b.messageId.localeCompare(a.messageId));
-        const drop = list.slice(this.retention.maxMessagesPerChat);
-        for (const old of drop) {
-          if (old.mediaLocalPath) droppedMediaPaths.add(old.mediaLocalPath);
-          this.messagesById.delete(old.id);
-        }
-        byChat.set(chatId, list.slice(0, this.retention.maxMessagesPerChat));
-      }
-    }
-
-    for (const chatId of Array.from(this.conversations.keys())) {
-      if (!byChat.has(chatId)) {
-        this.conversations.delete(chatId);
-      }
-    }
-
-    if (this.conversations.size > this.retention.maxConversations) {
-      const ordered = Array.from(this.conversations.values()).sort(
-        (a, b) => a.updatedAtMs - b.updatedAtMs
-      );
-      const excess = ordered.length - this.retention.maxConversations;
-      for (let i = 0; i < excess; i += 1) {
-        const dropChat = ordered[i].chatId;
-        this.conversations.delete(dropChat);
-        for (const [id, rec] of this.messagesById.entries()) {
-          if (rec.chatId === dropChat) {
-            if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
-            this.messagesById.delete(id);
-          }
-        }
-      }
-    }
-
-    for (const relPath of droppedMediaPaths) {
-      this.unlinkStudioMediaIfUnreferenced(relPath);
-    }
+    this.refreshStorageWarningFromUsage();
   }
 
   /**
@@ -1654,7 +1704,9 @@ export class StudioArchiveStore {
             ...cur,
             mediaAvailability: 'UNAVAILABLE',
             mediaDownloadStatus:
-              saved.code === 'FILE_TOO_LARGE' || saved.code === 'STORAGE_LIMIT'
+              saved.code === 'FILE_TOO_LARGE' ||
+              saved.code === 'STORAGE_LIMIT' ||
+              saved.code === 'STORAGE_LIMIT_APPROVAL_REQUIRED'
                 ? 'SKIPPED'
                 : 'FAILED',
             mediaDownloadAttempts: attempt,
@@ -1912,6 +1964,7 @@ export class StudioArchiveStore {
 
   updateMediaSettings(settings: Partial<StudioMediaArchiveSettings>): StudioMediaArchiveSettings {
     this.mediaSettings = clampMediaSettings({ ...this.mediaSettings, ...settings });
+    this.refreshStorageWarningFromUsage({ clearDismissedIfDropped: true });
     this.updatedAtMs = Date.now();
     this.scheduleSave();
     return {
@@ -1927,14 +1980,248 @@ export class StudioArchiveStore {
     };
   }
 
+  getStorageCleanupPreview(options?: { maxItems?: number }): StudioStorageCleanupPreview {
+    const now = Date.now();
+    const maxAgeMs = this.retention.maxAgeDays * 24 * 60 * 60 * 1000;
+    const maxItems = Math.max(1, Math.min(200, Math.floor(Number(options?.maxItems) || 100)));
+
+    const refCountsByPath = new Map<string, number>();
+    const studioRecords: Array<{ rec: StudioMessageRecord; sizeBytes: number; relPath: string }> = [];
+
+    for (const rec of this.messagesById.values()) {
+      if (!isStudioMediaKind(rec.messageKind) || !rec.mediaLocalPath) continue;
+      if (!this.isStudioOwnedPath(rec.mediaLocalPath)) continue;
+      if (rec.mediaDownloadStatus === 'RETENTION_REMOVED') continue;
+      try {
+        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath);
+        if (!fs.existsSync(abs)) continue;
+        const stat = fs.statSync(abs);
+        if (!stat.isFile() || stat.size <= 0) continue;
+        refCountsByPath.set(rec.mediaLocalPath, (refCountsByPath.get(rec.mediaLocalPath) ?? 0) + 1);
+        studioRecords.push({ rec, sizeBytes: stat.size, relPath: rec.mediaLocalPath });
+      } catch {
+        // Ignore invalid paths
+      }
+    }
+
+    studioRecords.sort(
+      (a, b) =>
+        a.rec.timestampMs - b.rec.timestampMs ||
+        a.rec.archivedAtMs - b.rec.archivedAtMs ||
+        a.rec.messageId.localeCompare(b.rec.messageId)
+    );
+
+    const sliced = studioRecords.slice(0, maxItems);
+    const selectedCountsByPath = new Map<string, { count: number; sizeBytes: number }>();
+    const byKindMap = new Map<StudioMessageKind, { count: number; bytes: number }>();
+    const items: StudioStorageCleanupCandidate[] = [];
+
+    for (const entry of sliced) {
+      const { rec, sizeBytes, relPath } = entry;
+      const sel = selectedCountsByPath.get(relPath);
+      if (sel) sel.count += 1;
+      else selectedCountsByPath.set(relPath, { count: 1, sizeBytes });
+
+      const k = byKindMap.get(rec.messageKind) ?? { count: 0, bytes: 0 };
+      k.count += 1;
+      k.bytes += sizeBytes;
+      byKindMap.set(rec.messageKind, k);
+
+      const meta = this.conversations.get(rec.chatId);
+      items.push({
+        recordId: rec.id,
+        chatId: rec.chatId,
+        chatName: meta?.displayName || rec.senderName || 'Percakapan',
+        messageId: rec.messageId,
+        messageKind: rec.messageKind,
+        fileName: rec.mediaFileName,
+        sizeBytes,
+        timestampMs: rec.timestampMs,
+        olderThanRetention: now - rec.timestampMs > maxAgeMs,
+      });
+    }
+
+    let estimatedBytesFreed = 0;
+    for (const [relPath, sel] of selectedCountsByPath.entries()) {
+      if ((refCountsByPath.get(relPath) ?? 0) <= sel.count) {
+        estimatedBytesFreed += sel.sizeBytes;
+      }
+    }
+
+    const byKind: StudioMediaStorageKindUsage[] = ALL_ARCHIVABLE_MEDIA_KINDS.filter((k) =>
+      byKindMap.has(k)
+    ).map((k) => ({
+      kind: k,
+      count: byKindMap.get(k)!.count,
+      bytes: byKindMap.get(k)!.bytes,
+    }));
+
+    return {
+      candidateCount: items.length,
+      estimatedBytesFreed,
+      oldestDateMs: items.length > 0 ? items[0].timestampMs : undefined,
+      newestDateMs: items.length > 0 ? items[items.length - 1].timestampMs : undefined,
+      byKind,
+      items,
+    };
+  }
+
+  /**
+   * Explicitly cancels/dismisses the current storage warning without deleting any file.
+   * Preserves all media and stops any eviction.
+   */
+  dismissStorageWarning(): StudioMediaStorageStats {
+    this.storageWarning = {
+      ...this.storageWarning,
+      dismissedAtMs: Date.now(),
+    };
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return this.getMediaStorageStats();
+  }
+
+  /**
+   * Removes ONLY explicitly approved Studio-owned media files (oldest-first when recordIds omitted).
+   * Concurrency-guarded and idempotent. NEVER deletes message records or media metadata.
+   */
+  approveMediaCleanup(options?: {
+    recordIds?: string[];
+  }): ({ ok: true } & StudioMediaCleanupApprovalResponse) | { ok: false; code: 'CLEANUP_IN_PROGRESS' | 'INVALID_INPUT'; error: string } {
+    if (this.cleanupInProgress) {
+      return {
+        ok: false,
+        code: 'CLEANUP_IN_PROGRESS',
+        error: 'Pembersihan media Studio sedang berjalan. Tunggu hingga selesai.',
+      };
+    }
+
+    const requestedIds = Array.isArray(options?.recordIds)
+      ? Array.from(new Set(options.recordIds.map((id) => String(id ?? '').trim()).filter(Boolean)))
+      : null;
+
+    if (requestedIds) {
+      for (const id of requestedIds) {
+        if (id.includes('..') || id.includes('/') || id.includes('\\')) {
+          return {
+            ok: false,
+            code: 'INVALID_INPUT',
+            error: 'Invalid studio media record id.',
+          };
+        }
+      }
+    }
+
+    this.cleanupInProgress = true;
+    try {
+      const targetIds =
+        requestedIds ?? this.getStorageCleanupPreview({ maxItems: 100 }).items.map((item) => item.recordId);
+
+      let deletedCount = 0;
+      let freedBytes = 0;
+      let skippedCount = 0;
+
+      for (const id of targetIds) {
+        const rec = this.messagesById.get(id);
+        if (!rec || !isStudioMediaKind(rec.messageKind)) {
+          skippedCount += 1;
+          continue;
+        }
+        if (rec.mediaDownloadStatus === 'RETENTION_REMOVED' || !rec.mediaLocalPath) {
+          skippedCount += 1;
+          continue;
+        }
+        const relPath = rec.mediaLocalPath;
+        if (!this.isStudioOwnedPath(relPath)) {
+          skippedCount += 1;
+          continue;
+        }
+
+        let sizeOnDisk = 0;
+        try {
+          const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), relPath);
+          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+            sizeOnDisk = fs.statSync(abs).size;
+          }
+        } catch {
+          sizeOnDisk = 0;
+        }
+
+        // Preserve FULL message record & media metadata; only detach local blob reference.
+        this.messagesById.set(id, {
+          ...rec,
+          mediaLocalPath: undefined,
+          mediaAvailability: 'EXPIRED',
+          mediaDownloadStatus: 'RETENTION_REMOVED',
+          mediaErrorCode: 'RETENTION_REMOVED',
+          mediaUnavailableReason: 'Media telah dibersihkan sesuai kebijakan retensi.',
+        });
+
+        let stillReferenced = false;
+        for (const other of this.messagesById.values()) {
+          if (other.mediaLocalPath === relPath) {
+            stillReferenced = true;
+            break;
+          }
+        }
+        if (!stillReferenced) {
+          this.unlinkStudioMediaIfUnreferenced(relPath);
+          freedBytes += sizeOnDisk;
+        }
+        deletedCount += 1;
+      }
+
+      if (deletedCount > 0) {
+        this.updatedAtMs = Date.now();
+        this.refreshStorageWarningFromUsage({ clearDismissedIfDropped: true });
+        this.scheduleSave();
+      }
+
+      return {
+        ok: true,
+        deletedCount,
+        freedBytes,
+        skippedCount,
+        preservedMessagesCount: deletedCount,
+        mediaStats: this.getMediaStorageStats(),
+      };
+    } finally {
+      this.cleanupInProgress = false;
+    }
+  }
+
   getMediaStorageStats(): StudioMediaStorageStats {
     let savedCount = 0;
     let queuedCount = 0;
     let failedCount = 0;
+    let retentionRemovedCount = 0;
+    let unavailableCount = 0;
+    let oldestMediaAtMs: number | undefined;
+    const byKindMap = new Map<StudioMessageKind, { count: number; bytes: number }>();
+
     for (const rec of this.messagesById.values()) {
       if (!isStudioMediaKind(rec.messageKind)) continue;
+      if (rec.mediaDownloadStatus === 'RETENTION_REMOVED') {
+        retentionRemovedCount += 1;
+        continue;
+      }
       if (this.resolveMediaAvailability(rec) === 'AVAILABLE') {
         savedCount += 1;
+        if (oldestMediaAtMs === undefined || rec.timestampMs < oldestMediaAtMs) {
+          oldestMediaAtMs = rec.timestampMs;
+        }
+        let itemSize = rec.mediaSizeBytes ?? 0;
+        if (rec.mediaLocalPath && this.isStudioOwnedPath(rec.mediaLocalPath)) {
+          try {
+            const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath);
+            if (fs.existsSync(abs)) itemSize = fs.statSync(abs).size;
+          } catch {
+            // keep metadata size
+          }
+        }
+        const entry = byKindMap.get(rec.messageKind) ?? { count: 0, bytes: 0 };
+        entry.count += 1;
+        entry.bytes += itemSize;
+        byKindMap.set(rec.messageKind, entry);
       } else if (
         rec.mediaDownloadStatus === 'QUEUED' ||
         rec.mediaDownloadStatus === 'DOWNLOADING'
@@ -1942,13 +2229,56 @@ export class StudioArchiveStore {
         queuedCount += 1;
       } else if (rec.mediaDownloadStatus === 'FAILED') {
         failedCount += 1;
+      } else {
+        unavailableCount += 1;
       }
     }
+
+    const usedBytes = this.getStudioOwnedDiskUsageBytes();
+    const maxBytes = this.getStorageBudgetBytes();
+    const usageRatio = maxBytes > 0 ? Math.min(10, usedBytes / maxBytes) : 0;
+
+    // Derive warning level live while preserving user's persisted dismissal state
+    let warning: StudioStorageWarningState = { ...this.storageWarning };
+    if (usedBytes >= maxBytes && warning.level !== 'FULL') {
+      warning = {
+        level: 'FULL',
+        lastTriggeredAtMs: Date.now(),
+        reason:
+          'Penyimpanan media Studio telah mencapai batas kapasitas. Tidak ada media yang dihapus otomatis.',
+      };
+    } else if (usedBytes >= maxBytes * 0.85 && usedBytes < maxBytes && warning.level === 'NONE') {
+      warning = {
+        level: 'NEAR_LIMIT',
+        lastTriggeredAtMs: Date.now(),
+        reason:
+          'Penyimpanan media Studio sudah menggunakan lebih dari 85% kapasitas. Tinjau media jika ingin memberi ruang.',
+      };
+    } else if (usedBytes < maxBytes * 0.85 && warning.level !== 'FULL') {
+      warning = { level: 'NONE' };
+    }
+
+    const breakdownByKind: StudioMediaStorageKindUsage[] = ALL_ARCHIVABLE_MEDIA_KINDS.filter((k) =>
+      byKindMap.has(k)
+    ).map((k) => ({
+      kind: k,
+      count: byKindMap.get(k)!.count,
+      bytes: byKindMap.get(k)!.bytes,
+    }));
+
     return {
-      usedBytes: this.getStudioOwnedDiskUsageBytes(),
+      usedBytes,
+      maxBytes,
+      usageRatio,
       savedCount,
       queuedCount,
       failedCount,
+      retentionRemovedCount,
+      unavailableCount,
+      oldestMediaAtMs,
+      breakdownByKind,
+      warning,
+      cleanupPreview: this.getStorageCleanupPreview(),
     };
   }
 

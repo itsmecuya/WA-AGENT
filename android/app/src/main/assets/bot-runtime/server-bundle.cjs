@@ -272078,41 +272078,49 @@ var MessageMonitor = class {
     }
     this.schedulePersistedCacheSave();
   }
-  getCachedMessage(messageId, options) {
+  normalizeComparableCacheJid(jid) {
+    const raw = String(jid ?? "").trim();
+    if (!raw) return "";
+    if (isGroupTransportJid(raw)) return raw.toLowerCase();
+    try {
+      return jidNormalizedUser(raw).toLowerCase();
+    } catch {
+      return raw.toLowerCase();
+    }
+  }
+  inspectCacheLookup(messageId, options) {
     const cleanId = String(messageId ?? "").trim();
-    if (!cleanId) return null;
+    if (!cleanId) return { entry: null, missReason: "NOT_IN_CACHE" };
     const entry = this.messageCache.get(cleanId);
-    if (!entry) return null;
+    if (!entry) return { entry: null, missReason: "NOT_IN_CACHE" };
     if (typeof options?.maxAgeMs === "number" && Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0) {
       const referenceMs = typeof entry.cachedAtMs === "number" && entry.cachedAtMs > 0 ? entry.cachedAtMs : entry.timestampMs ?? 0;
       if (referenceMs <= 0 || Date.now() - referenceMs > options.maxAgeMs) {
         this.messageCache.delete(cleanId);
-        return null;
+        return { entry: null, missReason: "EXPIRED" };
       }
     }
     if (options?.expectedRemoteJid) {
-      const expectedRaw = options.expectedRemoteJid.trim();
-      const entryRaw = entry.remoteJid.trim();
-      if (!expectedRaw || !entryRaw) return null;
-      let expectedNorm = expectedRaw.toLowerCase();
-      let entryNorm = entryRaw.toLowerCase();
-      if (!isGroupTransportJid(expectedRaw)) {
-        try {
-          expectedNorm = jidNormalizedUser(expectedRaw).toLowerCase();
-        } catch {
-        }
+      const expectedCandidates = [
+        this.normalizeComparableCacheJid(options.expectedRemoteJid),
+        this.normalizeComparableCacheJid(options.expectedRemoteJidAlt)
+      ].filter(Boolean);
+      const entryCandidates = [
+        this.normalizeComparableCacheJid(entry.remoteJid),
+        this.normalizeComparableCacheJid(entry.rawMessage?.key?.remoteJidAlt)
+      ].filter(Boolean);
+      if (expectedCandidates.length === 0 || entryCandidates.length === 0) {
+        return { entry: null, missReason: "JID_MISMATCH" };
       }
-      if (!isGroupTransportJid(entryRaw)) {
-        try {
-          entryNorm = jidNormalizedUser(entryRaw).toLowerCase();
-        } catch {
-        }
-      }
-      if (expectedNorm !== entryNorm) {
-        return null;
+      const matched = expectedCandidates.some((e5) => entryCandidates.includes(e5));
+      if (!matched) {
+        return { entry: null, missReason: "JID_MISMATCH" };
       }
     }
-    return entry;
+    return { entry, missReason: "HIT" };
+  }
+  getCachedMessage(messageId, options) {
+    return this.inspectCacheLookup(messageId, options).entry;
   }
   pruneExpiredCachedMessages(maxAgeMs) {
     if (!Number.isFinite(maxAgeMs) || maxAgeMs <= 0) return 0;
@@ -275052,6 +275060,9 @@ function jidsMatchChat(a2, b) {
   if (!normA || !normB) return false;
   return normA === normB;
 }
+function jidsMatchChatWithAlt(target, primary, alt) {
+  return jidsMatchChat(target, primary) || Boolean(alt) && jidsMatchChat(target, alt);
+}
 function extractUserDigits(jid) {
   const trimmed = String(jid ?? "").trim();
   if (!trimmed) return "";
@@ -275231,6 +275242,7 @@ function getRvoMessages(lang, prefix) {
       disabled: "View Once feature is currently disabled. Enable it in Bot Features or via #set viewonce on.",
       noReply: `Reply to a View Once message with ${displayPrefix}rvo to process its media.`,
       notFound: "Media was not found or is no longer accessible.",
+      incomplete: "WhatsApp did not provide a complete media payload for this View Once reply (or the original message is no longer cached).",
       notViewOnce: "The replied message is not a View Once media message.",
       unsupported: "This media format is not supported yet.",
       failed: "Failed to process media. Please try again while the message is still available."
@@ -275240,6 +275252,7 @@ function getRvoMessages(lang, prefix) {
     disabled: "Fitur View Once sedang nonaktif. Aktifkan di Fitur Bot atau lewat #set viewonce on.",
     noReply: `Balas pesan View Once dengan ${displayPrefix}rvo untuk memproses medianya.`,
     notFound: "Media tidak ditemukan atau sudah tidak dapat diakses.",
+    incomplete: "WhatsApp tidak menyertakan payload media lengkap pada reply View Once ini (atau pesan asli sudah tidak ada di cache lokal).",
     notViewOnce: "Pesan yang dibalas bukan media View Once.",
     unsupported: "Format media ini belum didukung.",
     failed: "Gagal memproses media. Silakan coba kembali jika pesan masih tersedia."
@@ -275296,44 +275309,78 @@ async function executeRvoCommand(deps) {
   const lang = config.language === "en" ? "en" : "id";
   const copy = getRvoMessages(lang, prefix);
   const remoteJid = String(msg.key?.remoteJid ?? "").trim();
+  const remoteJidAlt = String(msg.key?.remoteJidAlt ?? "").trim() || void 0;
   if (!remoteJid || remoteJid === "status@broadcast" || !remoteJid.includes("@")) {
-    return { ok: false, status: "INVALID_CONTEXT" };
+    return { ok: false, status: "INVALID_CONTEXT", outcomeCode: "INVALID_REPLY_CONTEXT" };
   }
   if (!config.viewOnce) {
     await sendSafeTextReply(sock, remoteJid, copy.disabled, msg, rememberSentId, patchStats);
-    return { ok: false, status: "DISABLED", replyText: copy.disabled };
+    return {
+      ok: false,
+      status: "DISABLED",
+      outcomeCode: "PRIVACY_RESTRICTED",
+      replyText: copy.disabled
+    };
   }
   const quotedRef = extractQuotedReplyRef(msg);
   if (!quotedRef) {
     await sendSafeTextReply(sock, remoteJid, copy.noReply, msg, rememberSentId, patchStats);
-    return { ok: false, status: "NO_REPLY", replyText: copy.noReply };
+    return {
+      ok: false,
+      status: "NO_REPLY",
+      outcomeCode: "INVALID_REPLY_CONTEXT",
+      replyText: copy.noReply
+    };
   }
-  if (quotedRef.remoteJid && !jidsMatchChat(quotedRef.remoteJid, remoteJid)) {
+  if (quotedRef.remoteJid && !jidsMatchChatWithAlt(quotedRef.remoteJid, remoteJid, remoteJidAlt)) {
     logger.push(
       "WARN",
       "VIEW_ONCE",
       "RVO ditolak: chat ID pesan yang dibalas tidak cocok dengan chat perintah."
     );
     await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-    return { ok: false, status: "NOT_FOUND", replyText: copy.notFound };
+    return {
+      ok: false,
+      status: "NOT_FOUND",
+      outcomeCode: "MEDIA_UNAVAILABLE",
+      replyText: copy.notFound
+    };
   }
   const stanzaId = quotedRef.stanzaId;
   const cmdId = String(msg.key?.id ?? "").trim();
   const dedupKey = `${botId}:${remoteJid}:${cmdId || stanzaId || "anon"}`;
   if (inFlightKeys.has(dedupKey)) {
-    return { ok: false, status: "DUPLICATE_IN_FLIGHT" };
+    return { ok: false, status: "DUPLICATE_IN_FLIGHT", outcomeCode: "INVALID_REPLY_CONTEXT" };
   }
   inFlightKeys.add(dedupKey);
   try {
     let cachedEntry = null;
+    let cacheMissReason = "NOT_IN_CACHE";
     if (stanzaId) {
-      cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
-        expectedRemoteJid: remoteJid,
-        maxAgeMs: cacheMaxAgeMs
-      });
+      if (typeof messageMonitor.inspectCacheLookup === "function") {
+        const lookup = messageMonitor.inspectCacheLookup(stanzaId, {
+          expectedRemoteJid: remoteJid,
+          expectedRemoteJidAlt: remoteJidAlt,
+          maxAgeMs: cacheMaxAgeMs
+        });
+        cachedEntry = lookup.entry;
+        cacheMissReason = lookup.missReason;
+      } else {
+        cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
+          expectedRemoteJid: remoteJid,
+          expectedRemoteJidAlt: remoteJidAlt,
+          maxAgeMs: cacheMaxAgeMs
+        });
+        cacheMissReason = cachedEntry ? "HIT" : "NOT_IN_CACHE";
+      }
     }
     const quotedInfo = quotedRef.quotedMessage ? unwrapViewOnceMessage(quotedRef.quotedMessage) : null;
     const cachedInfo = cachedEntry?.rawMessage?.message ? unwrapViewOnceMessage(cachedEntry.rawMessage.message) : null;
+    if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
+      cacheMissReason = "NO_MEDIA_PAYLOAD";
+    } else if (cachedEntry && cachedInfo && !cachedInfo.unwrapped && !cachedInfo.kind) {
+      cacheMissReason = "RESTART_NO_MEDIA_PAYLOAD";
+    }
     if (stanzaId) {
       const indexed = storyHandler.readCapturedMediaBufferById(stanzaId);
       if (indexed && indexed.buffer.length > 0) {
@@ -275342,7 +275389,7 @@ async function executeRvoCommand(deps) {
           maxAgeMs: void 0
         });
         const crossChatConflict = Boolean(
-          crossChatEntry && !jidsMatchChat(crossChatEntry.remoteJid, remoteJid)
+          crossChatEntry && !jidsMatchChatWithAlt(crossChatEntry.remoteJid, remoteJid, remoteJidAlt) && !jidsMatchChatWithAlt(crossChatEntry.rawMessage?.key?.remoteJidAlt, remoteJid, remoteJidAlt)
         );
         const allowedSource = item.source === "VIEW_ONCE" || Boolean(cachedEntry);
         const senderOk = isSenderCompatible(item.senderJid, quotedRef.participant);
@@ -275378,6 +275425,7 @@ async function executeRvoCommand(deps) {
             return {
               ok: true,
               status: "SENT",
+              outcomeCode: "SUCCESS",
               fromCache: true,
               resolvedFrom: "MEDIA_INDEX",
               mediaKind: item.kind,
@@ -275390,7 +275438,12 @@ async function executeRvoCommand(deps) {
             );
             logger.push("ERROR", "VIEW_ONCE", `RVO gagal mengirim media (cache): ${reason}`);
             await sendSafeTextReply(sock, remoteJid, copy.failed, msg, rememberSentId, patchStats);
-            return { ok: false, status: "SEND_FAILED", replyText: copy.failed };
+            return {
+              ok: false,
+              status: "SEND_FAILED",
+              outcomeCode: "DOWNLOAD_FAILED",
+              replyText: copy.failed
+            };
           }
         }
       }
@@ -275422,15 +275475,26 @@ async function executeRvoCommand(deps) {
       logger.push(
         "INFO",
         "VIEW_ONCE",
-        "RVO tidak menemukan pesan sumber di cache, media index, maupun payload reply."
+        `RVO tidak menemukan pesan sumber di cache, media index, maupun payload reply (cacheReason=${cacheMissReason}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-      return { ok: false, status: "NOT_FOUND", replyText: copy.notFound };
+      return {
+        ok: false,
+        status: "NOT_FOUND",
+        outcomeCode: "MEDIA_UNAVAILABLE",
+        cacheMissReason,
+        replyText: copy.notFound
+      };
     }
     const isViewOnce = Boolean(info.isViewOnce || cachedInfo?.isViewOnce || quotedInfo?.isViewOnce);
     if (!isViewOnce) {
       await sendSafeTextReply(sock, remoteJid, copy.notViewOnce, msg, rememberSentId, patchStats);
-      return { ok: false, status: "NOT_VIEW_ONCE", replyText: copy.notViewOnce };
+      return {
+        ok: false,
+        status: "NOT_VIEW_ONCE",
+        outcomeCode: "UNSUPPORTED",
+        replyText: copy.notViewOnce
+      };
     }
     if (!info.kind) {
       logger.push(
@@ -275439,16 +275503,29 @@ async function executeRvoCommand(deps) {
         `RVO format media belum didukung (contentType=${info.contentType || "unknown"}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.unsupported, msg, rememberSentId, patchStats);
-      return { ok: false, status: "UNSUPPORTED_MEDIA", replyText: copy.unsupported };
+      return {
+        ok: false,
+        status: "UNSUPPORTED_MEDIA",
+        outcomeCode: "UNSUPPORTED",
+        replyText: copy.unsupported
+      };
     }
     if (!info.hasMediaPayload) {
       logger.push(
         "WARN",
         "VIEW_ONCE",
-        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}).`
+        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}).`
       );
-      await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
-      return { ok: false, status: "INCOMPLETE_PAYLOAD", replyText: copy.notFound };
+      await sendSafeTextReply(sock, remoteJid, copy.incomplete, msg, rememberSentId, patchStats);
+      return {
+        ok: false,
+        status: "INCOMPLETE_PAYLOAD",
+        outcomeCode: "INCOMPLETE_PAYLOAD",
+        cacheMissReason,
+        resolvedFrom,
+        mediaKind: info.kind,
+        replyText: copy.incomplete
+      };
     }
     const senderJid = targetMsg.key.participantAlt || targetMsg.key.participant || quotedRef.participant || remoteJid;
     const senderLabel = safeSenderLabel(cachedEntry?.senderName || targetMsg.pushName || msg.pushName);
@@ -275471,6 +275548,7 @@ async function executeRvoCommand(deps) {
       return {
         ok: false,
         status: dlRes.nonMedia ? "UNSUPPORTED_MEDIA" : "DOWNLOAD_FAILED",
+        outcomeCode: dlRes.nonMedia ? "UNSUPPORTED" : "DOWNLOAD_FAILED",
         resolvedFrom,
         mediaKind: info.kind,
         replyText: userMsg
@@ -275510,6 +275588,7 @@ async function executeRvoCommand(deps) {
       return {
         ok: true,
         status: "SENT",
+        outcomeCode: "SUCCESS",
         fromCache: Boolean(dlRes.fromCache),
         resolvedFrom,
         mediaKind: downloaded.item.kind,
@@ -275525,6 +275604,7 @@ async function executeRvoCommand(deps) {
       return {
         ok: false,
         status: "SEND_FAILED",
+        outcomeCode: "DOWNLOAD_FAILED",
         resolvedFrom,
         mediaKind: downloaded.item.kind,
         replyText: copy.failed
@@ -343538,6 +343618,8 @@ var StudioArchiveStore = class {
   constructor(storageRootDir, configManager, contactManager, logger, callbacks) {
     this.retention = { ...DEFAULT_STUDIO_RETENTION };
     this.mediaSettings = { ...DEFAULT_STUDIO_MEDIA_SETTINGS };
+    this.storageWarning = { level: "NONE" };
+    this.cleanupInProgress = false;
     this.conversations = /* @__PURE__ */ new Map();
     this.messagesById = /* @__PURE__ */ new Map();
     this.updatedAtMs = Date.now();
@@ -343571,6 +343653,17 @@ var StudioArchiveStore = class {
       const raw = JSON.parse(import_node_fs42.default.readFileSync(this.archivePath, "utf8"));
       this.retention = clampRetention(raw.retention);
       this.mediaSettings = clampMediaSettings(raw.mediaSettings);
+      if (raw.storageWarning && typeof raw.storageWarning === "object") {
+        const lvl = raw.storageWarning.level;
+        this.storageWarning = {
+          level: lvl === "FULL" || lvl === "NEAR_LIMIT" ? lvl : "NONE",
+          dismissedAtMs: typeof raw.storageWarning.dismissedAtMs === "number" ? raw.storageWarning.dismissedAtMs : void 0,
+          lastTriggeredAtMs: typeof raw.storageWarning.lastTriggeredAtMs === "number" ? raw.storageWarning.lastTriggeredAtMs : void 0,
+          reason: typeof raw.storageWarning.reason === "string" ? raw.storageWarning.reason.slice(0, 240) : void 0
+        };
+      } else {
+        this.storageWarning = { level: "NONE" };
+      }
       this.lastSyncedAtMs = typeof raw.historySync?.lastSyncedAtMs === "number" ? raw.historySync.lastSyncedAtMs : void 0;
       this.syncedMessageCount = typeof raw.historySync?.syncedMessageCount === "number" ? raw.historySync.syncedMessageCount : 0;
       this.conversations.clear();
@@ -343647,6 +343740,7 @@ var StudioArchiveStore = class {
         botId: this.callbacks.botId,
         retention: this.retention,
         mediaSettings: this.mediaSettings,
+        storageWarning: this.storageWarning,
         historySync: {
           lastSyncedAtMs: this.lastSyncedAtMs,
           syncedMessageCount: this.syncedMessageCount
@@ -343745,43 +343839,75 @@ var StudioArchiveStore = class {
     }
     return total;
   }
-  enforceMediaStorageBudget(incomingBytes) {
-    const budgetBytes = this.mediaSettings.maxMediaStorageMb * 1024 * 1024;
-    if (incomingBytes > budgetBytes) return false;
-    let used = this.getStudioOwnedDiskUsageBytes();
-    if (used + incomingBytes <= budgetBytes) return true;
-    const candidates = Array.from(this.messagesById.values()).filter((r3) => Boolean(r3.mediaLocalPath) && this.isStudioOwnedPath(r3.mediaLocalPath)).sort((a2, b) => a2.timestampMs - b.timestampMs || a2.archivedAtMs - b.archivedAtMs);
-    for (const old of candidates) {
-      if (used + incomingBytes <= budgetBytes) break;
-      const oldPath = old.mediaLocalPath;
-      let freedSize = 0;
-      try {
-        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), oldPath);
-        if (import_node_fs42.default.existsSync(abs)) freedSize = import_node_fs42.default.statSync(abs).size;
-      } catch {
-        freedSize = 0;
-      }
-      this.messagesById.set(old.id, {
-        ...old,
-        mediaLocalPath: void 0,
-        mediaAvailability: "EXPIRED",
-        mediaDownloadStatus: "SKIPPED",
-        mediaErrorCode: "STORAGE_LIMIT_EVICTED",
-        mediaUnavailableReason: "Media dihapus otomatis untuk menjaga batas penyimpanan lokal Studio."
-      });
-      let stillReferenced = false;
-      for (const other of this.messagesById.values()) {
-        if (other.mediaLocalPath === oldPath) {
-          stillReferenced = true;
-          break;
-        }
-      }
-      if (!stillReferenced) {
-        this.unlinkStudioMediaIfUnreferenced(oldPath);
-        used = Math.max(0, used - freedSize);
-      }
+  getStorageBudgetBytes() {
+    if (typeof this.callbacks.mediaStorageBudgetBytesOverride === "number" && Number.isFinite(this.callbacks.mediaStorageBudgetBytesOverride) && this.callbacks.mediaStorageBudgetBytesOverride > 0) {
+      return Math.floor(this.callbacks.mediaStorageBudgetBytesOverride);
     }
-    return used + incomingBytes <= budgetBytes;
+    return this.mediaSettings.maxMediaStorageMb * 1024 * 1024;
+  }
+  setStorageWarning(level, reason, opts) {
+    const prev = this.storageWarning;
+    const sameLevel = prev.level === level;
+    const keepDismissed = level !== "NONE" && Boolean(prev.dismissedAtMs) && (opts?.preserveDismissed === true || sameLevel);
+    const next = level === "NONE" ? { level: "NONE" } : {
+      level,
+      dismissedAtMs: keepDismissed ? prev.dismissedAtMs : void 0,
+      lastTriggeredAtMs: sameLevel ? prev.lastTriggeredAtMs ?? Date.now() : Date.now(),
+      reason
+    };
+    const changed = prev.level !== next.level || prev.dismissedAtMs !== next.dismissedAtMs || prev.reason !== next.reason;
+    this.storageWarning = next;
+    if (changed) {
+      this.scheduleSave();
+    }
+  }
+  refreshStorageWarningFromUsage(opts) {
+    const budgetBytes = this.getStorageBudgetBytes();
+    const usedBytes = this.getStudioOwnedDiskUsageBytes();
+    const projectedBytes = usedBytes + Math.max(0, opts?.incomingBytes ?? 0);
+    const ratio = budgetBytes > 0 ? usedBytes / budgetBytes : 0;
+    if (usedBytes >= budgetBytes || projectedBytes > budgetBytes) {
+      const reason = projectedBytes > budgetBytes && usedBytes < budgetBytes ? "Penyimpanan media Studio hampir penuh. Tinjau dan setujui pembersihan media untuk memberi ruang bagi media baru." : "Penyimpanan media Studio telah mencapai batas kapasitas. Tidak ada media yang dihapus otomatis.";
+      this.setStorageWarning("FULL", reason, {
+        preserveDismissed: !opts?.clearDismissedIfDropped && this.storageWarning.level === "FULL"
+      });
+    } else if (usedBytes >= budgetBytes * 0.85) {
+      if (!opts?.clearDismissedIfDropped && this.storageWarning.level === "FULL") {
+        return { usedBytes, budgetBytes, ratio };
+      }
+      this.setStorageWarning(
+        "NEAR_LIMIT",
+        "Penyimpanan media Studio sudah menggunakan lebih dari 85% kapasitas. Tinjau media jika ingin memberi ruang.",
+        {
+          preserveDismissed: !opts?.clearDismissedIfDropped && this.storageWarning.level === "NEAR_LIMIT"
+        }
+      );
+    } else if (opts?.clearDismissedIfDropped || this.storageWarning.level !== "NONE") {
+      this.setStorageWarning("NONE");
+    }
+    return { usedBytes, budgetBytes, ratio };
+  }
+  /**
+   * Non-destructive storage budget check.
+   * NEVER deletes any existing media file automatically — requires explicit user consent.
+   */
+  evaluateStorageBudgetForIncoming(incomingBytes) {
+    const { budgetBytes, usedBytes } = this.refreshStorageWarningFromUsage({
+      incomingBytes
+    });
+    if (incomingBytes > budgetBytes || usedBytes + incomingBytes > budgetBytes) {
+      this.setStorageWarning(
+        "FULL",
+        "Penyimpanan media Studio penuh. Tinjau dan setujui pembersihan media di Studio untuk memberi ruang.",
+        { preserveDismissed: this.storageWarning.level === "FULL" }
+      );
+      return {
+        ok: false,
+        code: "STORAGE_LIMIT_APPROVAL_REQUIRED",
+        reason: "Penyimpanan media Studio penuh. Tidak ada file yang dihapus otomatis \u2014 setujui pembersihan media di Studio untuk memberi ruang."
+      };
+    }
+    return { ok: true };
   }
   persistBlobAndAttach(recordId, buffer, declaredMime, fileName, attemptsUsed) {
     const existing = this.messagesById.get(recordId);
@@ -343805,12 +343931,9 @@ var StudioArchiveStore = class {
     const relPath = import_node_path39.default.relative(this.configManager.getDownloadsBaseDir(), absPath);
     const alreadyExists = import_node_fs42.default.existsSync(absPath) && import_node_fs42.default.statSync(absPath).size === buffer.length;
     if (!alreadyExists) {
-      if (!this.enforceMediaStorageBudget(buffer.length)) {
-        return {
-          ok: false,
-          code: "STORAGE_LIMIT",
-          reason: `Batas penyimpanan media Studio (${this.mediaSettings.maxMediaStorageMb} MB) tercapai.`
-        };
+      const budgetCheck = this.evaluateStorageBudgetForIncoming(buffer.length);
+      if (!budgetCheck.ok) {
+        return budgetCheck;
       }
       const tmpPath = `${absPath}.${process.pid}.${Date.now()}.tmp`;
       import_node_fs42.default.writeFileSync(tmpPath, buffer);
@@ -343832,6 +343955,7 @@ var StudioArchiveStore = class {
       mediaUnavailableReason: void 0
     };
     this.messagesById.set(recordId, updated);
+    this.refreshStorageWarningFromUsage();
     this.updatedAtMs = Date.now();
     this.scheduleSave();
     return {
@@ -343845,6 +343969,9 @@ var StudioArchiveStore = class {
   resolveMediaAvailability(record) {
     if (!isStudioMediaKind(record.messageKind)) {
       return "NONE";
+    }
+    if (record.mediaDownloadStatus === "RETENTION_REMOVED" && !record.mediaLocalPath) {
+      return "EXPIRED";
     }
     if (record.mediaLocalPath) {
       try {
@@ -343878,6 +344005,14 @@ var StudioArchiveStore = class {
     if (!isStudioMediaKind(record.messageKind)) {
       return record;
     }
+    if (record.mediaDownloadStatus === "RETENTION_REMOVED" && !record.mediaLocalPath) {
+      return {
+        ...record,
+        mediaAvailability: "EXPIRED",
+        mediaErrorCode: record.mediaErrorCode || "RETENTION_REMOVED",
+        mediaUnavailableReason: record.mediaUnavailableReason || "Media telah dibersihkan sesuai kebijakan retensi."
+      };
+    }
     const liveAvailability = this.resolveMediaAvailability(record);
     if (liveAvailability === record.mediaAvailability) {
       return record;
@@ -343910,56 +344045,13 @@ var StudioArchiveStore = class {
     const displayName = sanitizeDisplayName2(contact?.name, cleanPush || identityLabel);
     return { displayName, identityLabel };
   }
+  /**
+   * Retention evaluation NEVER deletes message records or media files automatically.
+   * It only refreshes capacity warning state so eligible media appear in the
+   * user-reviewed cleanup preview awaiting explicit approval.
+   */
   applyRetentionLimits() {
-    const now = Date.now();
-    const maxAgeMs = this.retention.maxAgeDays * 24 * 60 * 60 * 1e3;
-    const byChat = /* @__PURE__ */ new Map();
-    const droppedMediaPaths = /* @__PURE__ */ new Set();
-    for (const [id, rec] of this.messagesById.entries()) {
-      if (now - rec.timestampMs > maxAgeMs) {
-        if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
-        this.messagesById.delete(id);
-        continue;
-      }
-      const list = byChat.get(rec.chatId) ?? [];
-      list.push(rec);
-      byChat.set(rec.chatId, list);
-    }
-    for (const [chatId, list] of byChat.entries()) {
-      if (list.length > this.retention.maxMessagesPerChat) {
-        list.sort((a2, b) => b.timestampMs - a2.timestampMs || b.messageId.localeCompare(a2.messageId));
-        const drop = list.slice(this.retention.maxMessagesPerChat);
-        for (const old of drop) {
-          if (old.mediaLocalPath) droppedMediaPaths.add(old.mediaLocalPath);
-          this.messagesById.delete(old.id);
-        }
-        byChat.set(chatId, list.slice(0, this.retention.maxMessagesPerChat));
-      }
-    }
-    for (const chatId of Array.from(this.conversations.keys())) {
-      if (!byChat.has(chatId)) {
-        this.conversations.delete(chatId);
-      }
-    }
-    if (this.conversations.size > this.retention.maxConversations) {
-      const ordered = Array.from(this.conversations.values()).sort(
-        (a2, b) => a2.updatedAtMs - b.updatedAtMs
-      );
-      const excess = ordered.length - this.retention.maxConversations;
-      for (let i4 = 0; i4 < excess; i4 += 1) {
-        const dropChat = ordered[i4].chatId;
-        this.conversations.delete(dropChat);
-        for (const [id, rec] of this.messagesById.entries()) {
-          if (rec.chatId === dropChat) {
-            if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
-            this.messagesById.delete(id);
-          }
-        }
-      }
-    }
-    for (const relPath of droppedMediaPaths) {
-      this.unlinkStudioMediaIfUnreferenced(relPath);
-    }
+    this.refreshStorageWarningFromUsage();
   }
   /**
    * Archives a WhatsApp message into the local read-only Studio inbox.
@@ -344313,7 +344405,7 @@ var StudioArchiveStore = class {
           this.messagesById.set(job.recordId, {
             ...cur2,
             mediaAvailability: "UNAVAILABLE",
-            mediaDownloadStatus: saved.code === "FILE_TOO_LARGE" || saved.code === "STORAGE_LIMIT" ? "SKIPPED" : "FAILED",
+            mediaDownloadStatus: saved.code === "FILE_TOO_LARGE" || saved.code === "STORAGE_LIMIT" || saved.code === "STORAGE_LIMIT_APPROVAL_REQUIRED" ? "SKIPPED" : "FAILED",
             mediaDownloadAttempts: attempt,
             mediaErrorCode: saved.code,
             mediaUnavailableReason: saved.reason
@@ -344515,6 +344607,7 @@ var StudioArchiveStore = class {
   }
   updateMediaSettings(settings) {
     this.mediaSettings = clampMediaSettings({ ...this.mediaSettings, ...settings });
+    this.refreshStorageWarningFromUsage({ clearDismissedIfDropped: true });
     this.updatedAtMs = Date.now();
     this.scheduleSave();
     return {
@@ -344528,25 +344621,260 @@ var StudioArchiveStore = class {
       allowedMediaKinds: [...this.mediaSettings.allowedMediaKinds]
     };
   }
+  getStorageCleanupPreview(options) {
+    const now = Date.now();
+    const maxAgeMs = this.retention.maxAgeDays * 24 * 60 * 60 * 1e3;
+    const maxItems = Math.max(1, Math.min(200, Math.floor(Number(options?.maxItems) || 100)));
+    const refCountsByPath = /* @__PURE__ */ new Map();
+    const studioRecords = [];
+    for (const rec of this.messagesById.values()) {
+      if (!isStudioMediaKind(rec.messageKind) || !rec.mediaLocalPath) continue;
+      if (!this.isStudioOwnedPath(rec.mediaLocalPath)) continue;
+      if (rec.mediaDownloadStatus === "RETENTION_REMOVED") continue;
+      try {
+        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath);
+        if (!import_node_fs42.default.existsSync(abs)) continue;
+        const stat4 = import_node_fs42.default.statSync(abs);
+        if (!stat4.isFile() || stat4.size <= 0) continue;
+        refCountsByPath.set(rec.mediaLocalPath, (refCountsByPath.get(rec.mediaLocalPath) ?? 0) + 1);
+        studioRecords.push({ rec, sizeBytes: stat4.size, relPath: rec.mediaLocalPath });
+      } catch {
+      }
+    }
+    studioRecords.sort(
+      (a2, b) => a2.rec.timestampMs - b.rec.timestampMs || a2.rec.archivedAtMs - b.rec.archivedAtMs || a2.rec.messageId.localeCompare(b.rec.messageId)
+    );
+    const sliced = studioRecords.slice(0, maxItems);
+    const selectedCountsByPath = /* @__PURE__ */ new Map();
+    const byKindMap = /* @__PURE__ */ new Map();
+    const items = [];
+    for (const entry of sliced) {
+      const { rec, sizeBytes, relPath } = entry;
+      const sel = selectedCountsByPath.get(relPath);
+      if (sel) sel.count += 1;
+      else selectedCountsByPath.set(relPath, { count: 1, sizeBytes });
+      const k = byKindMap.get(rec.messageKind) ?? { count: 0, bytes: 0 };
+      k.count += 1;
+      k.bytes += sizeBytes;
+      byKindMap.set(rec.messageKind, k);
+      const meta = this.conversations.get(rec.chatId);
+      items.push({
+        recordId: rec.id,
+        chatId: rec.chatId,
+        chatName: meta?.displayName || rec.senderName || "Percakapan",
+        messageId: rec.messageId,
+        messageKind: rec.messageKind,
+        fileName: rec.mediaFileName,
+        sizeBytes,
+        timestampMs: rec.timestampMs,
+        olderThanRetention: now - rec.timestampMs > maxAgeMs
+      });
+    }
+    let estimatedBytesFreed = 0;
+    for (const [relPath, sel] of selectedCountsByPath.entries()) {
+      if ((refCountsByPath.get(relPath) ?? 0) <= sel.count) {
+        estimatedBytesFreed += sel.sizeBytes;
+      }
+    }
+    const byKind = ALL_ARCHIVABLE_MEDIA_KINDS.filter(
+      (k) => byKindMap.has(k)
+    ).map((k) => ({
+      kind: k,
+      count: byKindMap.get(k).count,
+      bytes: byKindMap.get(k).bytes
+    }));
+    return {
+      candidateCount: items.length,
+      estimatedBytesFreed,
+      oldestDateMs: items.length > 0 ? items[0].timestampMs : void 0,
+      newestDateMs: items.length > 0 ? items[items.length - 1].timestampMs : void 0,
+      byKind,
+      items
+    };
+  }
+  /**
+   * Explicitly cancels/dismisses the current storage warning without deleting any file.
+   * Preserves all media and stops any eviction.
+   */
+  dismissStorageWarning() {
+    this.storageWarning = {
+      ...this.storageWarning,
+      dismissedAtMs: Date.now()
+    };
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return this.getMediaStorageStats();
+  }
+  /**
+   * Removes ONLY explicitly approved Studio-owned media files (oldest-first when recordIds omitted).
+   * Concurrency-guarded and idempotent. NEVER deletes message records or media metadata.
+   */
+  approveMediaCleanup(options) {
+    if (this.cleanupInProgress) {
+      return {
+        ok: false,
+        code: "CLEANUP_IN_PROGRESS",
+        error: "Pembersihan media Studio sedang berjalan. Tunggu hingga selesai."
+      };
+    }
+    const requestedIds = Array.isArray(options?.recordIds) ? Array.from(new Set(options.recordIds.map((id) => String(id ?? "").trim()).filter(Boolean))) : null;
+    if (requestedIds) {
+      for (const id of requestedIds) {
+        if (id.includes("..") || id.includes("/") || id.includes("\\")) {
+          return {
+            ok: false,
+            code: "INVALID_INPUT",
+            error: "Invalid studio media record id."
+          };
+        }
+      }
+    }
+    this.cleanupInProgress = true;
+    try {
+      const targetIds = requestedIds ?? this.getStorageCleanupPreview({ maxItems: 100 }).items.map((item) => item.recordId);
+      let deletedCount = 0;
+      let freedBytes = 0;
+      let skippedCount = 0;
+      for (const id of targetIds) {
+        const rec = this.messagesById.get(id);
+        if (!rec || !isStudioMediaKind(rec.messageKind)) {
+          skippedCount += 1;
+          continue;
+        }
+        if (rec.mediaDownloadStatus === "RETENTION_REMOVED" || !rec.mediaLocalPath) {
+          skippedCount += 1;
+          continue;
+        }
+        const relPath = rec.mediaLocalPath;
+        if (!this.isStudioOwnedPath(relPath)) {
+          skippedCount += 1;
+          continue;
+        }
+        let sizeOnDisk = 0;
+        try {
+          const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), relPath);
+          if (import_node_fs42.default.existsSync(abs) && import_node_fs42.default.statSync(abs).isFile()) {
+            sizeOnDisk = import_node_fs42.default.statSync(abs).size;
+          }
+        } catch {
+          sizeOnDisk = 0;
+        }
+        this.messagesById.set(id, {
+          ...rec,
+          mediaLocalPath: void 0,
+          mediaAvailability: "EXPIRED",
+          mediaDownloadStatus: "RETENTION_REMOVED",
+          mediaErrorCode: "RETENTION_REMOVED",
+          mediaUnavailableReason: "Media telah dibersihkan sesuai kebijakan retensi."
+        });
+        let stillReferenced = false;
+        for (const other of this.messagesById.values()) {
+          if (other.mediaLocalPath === relPath) {
+            stillReferenced = true;
+            break;
+          }
+        }
+        if (!stillReferenced) {
+          this.unlinkStudioMediaIfUnreferenced(relPath);
+          freedBytes += sizeOnDisk;
+        }
+        deletedCount += 1;
+      }
+      if (deletedCount > 0) {
+        this.updatedAtMs = Date.now();
+        this.refreshStorageWarningFromUsage({ clearDismissedIfDropped: true });
+        this.scheduleSave();
+      }
+      return {
+        ok: true,
+        deletedCount,
+        freedBytes,
+        skippedCount,
+        preservedMessagesCount: deletedCount,
+        mediaStats: this.getMediaStorageStats()
+      };
+    } finally {
+      this.cleanupInProgress = false;
+    }
+  }
   getMediaStorageStats() {
     let savedCount = 0;
     let queuedCount = 0;
     let failedCount = 0;
+    let retentionRemovedCount = 0;
+    let unavailableCount = 0;
+    let oldestMediaAtMs;
+    const byKindMap = /* @__PURE__ */ new Map();
     for (const rec of this.messagesById.values()) {
       if (!isStudioMediaKind(rec.messageKind)) continue;
+      if (rec.mediaDownloadStatus === "RETENTION_REMOVED") {
+        retentionRemovedCount += 1;
+        continue;
+      }
       if (this.resolveMediaAvailability(rec) === "AVAILABLE") {
         savedCount += 1;
+        if (oldestMediaAtMs === void 0 || rec.timestampMs < oldestMediaAtMs) {
+          oldestMediaAtMs = rec.timestampMs;
+        }
+        let itemSize = rec.mediaSizeBytes ?? 0;
+        if (rec.mediaLocalPath && this.isStudioOwnedPath(rec.mediaLocalPath)) {
+          try {
+            const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath);
+            if (import_node_fs42.default.existsSync(abs)) itemSize = import_node_fs42.default.statSync(abs).size;
+          } catch {
+          }
+        }
+        const entry = byKindMap.get(rec.messageKind) ?? { count: 0, bytes: 0 };
+        entry.count += 1;
+        entry.bytes += itemSize;
+        byKindMap.set(rec.messageKind, entry);
       } else if (rec.mediaDownloadStatus === "QUEUED" || rec.mediaDownloadStatus === "DOWNLOADING") {
         queuedCount += 1;
       } else if (rec.mediaDownloadStatus === "FAILED") {
         failedCount += 1;
+      } else {
+        unavailableCount += 1;
       }
     }
+    const usedBytes = this.getStudioOwnedDiskUsageBytes();
+    const maxBytes = this.getStorageBudgetBytes();
+    const usageRatio = maxBytes > 0 ? Math.min(10, usedBytes / maxBytes) : 0;
+    let warning = { ...this.storageWarning };
+    if (usedBytes >= maxBytes && warning.level !== "FULL") {
+      warning = {
+        level: "FULL",
+        lastTriggeredAtMs: Date.now(),
+        reason: "Penyimpanan media Studio telah mencapai batas kapasitas. Tidak ada media yang dihapus otomatis."
+      };
+    } else if (usedBytes >= maxBytes * 0.85 && usedBytes < maxBytes && warning.level === "NONE") {
+      warning = {
+        level: "NEAR_LIMIT",
+        lastTriggeredAtMs: Date.now(),
+        reason: "Penyimpanan media Studio sudah menggunakan lebih dari 85% kapasitas. Tinjau media jika ingin memberi ruang."
+      };
+    } else if (usedBytes < maxBytes * 0.85 && warning.level !== "FULL") {
+      warning = { level: "NONE" };
+    }
+    const breakdownByKind = ALL_ARCHIVABLE_MEDIA_KINDS.filter(
+      (k) => byKindMap.has(k)
+    ).map((k) => ({
+      kind: k,
+      count: byKindMap.get(k).count,
+      bytes: byKindMap.get(k).bytes
+    }));
     return {
-      usedBytes: this.getStudioOwnedDiskUsageBytes(),
+      usedBytes,
+      maxBytes,
+      usageRatio,
       savedCount,
       queuedCount,
-      failedCount
+      failedCount,
+      retentionRemovedCount,
+      unavailableCount,
+      oldestMediaAtMs,
+      breakdownByKind,
+      warning,
+      cleanupPreview: this.getStorageCleanupPreview()
     };
   }
   buildConversationSummary(chatId) {
@@ -347365,6 +347693,18 @@ var WhatsAppBotRuntime = class {
   }
   updateStudioMediaSettings(settings) {
     return this.studioArchive.updateMediaSettings(settings);
+  }
+  getStudioMediaStorageStats() {
+    return this.studioArchive.getMediaStorageStats();
+  }
+  getStudioStorageCleanupPreview(options) {
+    return this.studioArchive.getStorageCleanupPreview(options);
+  }
+  dismissStudioStorageWarning() {
+    return this.studioArchive.dismissStorageWarning();
+  }
+  approveStudioMediaCleanup(options) {
+    return this.studioArchive.approveMediaCleanup(options);
   }
   retryStudioMediaDownload(recordId) {
     const sock = this.activeSocket;
@@ -359865,15 +360205,67 @@ function createBotApiRouter(runtimeOrManager, options) {
   router.put("/bot/studio/media-settings", (req, res) => {
     try {
       const body = req.body ?? {};
-      const updated = resolveRuntime(req).updateStudioMediaSettings({
+      const runtime = resolveRuntime(req);
+      const updated = runtime.updateStudioMediaSettings({
         autoDownloadMedia: typeof body.autoDownloadMedia === "boolean" ? body.autoDownloadMedia : void 0,
         maxMediaFileSizeMb: typeof body.maxMediaFileSizeMb === "number" ? body.maxMediaFileSizeMb : void 0,
         maxMediaStorageMb: typeof body.maxMediaStorageMb === "number" ? body.maxMediaStorageMb : void 0,
         allowedMediaKinds: Array.isArray(body.allowedMediaKinds) ? body.allowedMediaKinds : void 0
       });
-      res.json({ mediaSettings: updated });
+      res.json({ mediaSettings: updated, mediaStats: runtime.getStudioMediaStorageStats() });
     } catch (err2) {
       sendRouteError(res, err2, 400, "Gagal menyimpan pengaturan media Studio.");
+    }
+  });
+  router.get("/bot/studio/storage/cleanup-preview", (req, res) => {
+    try {
+      const stats = resolveRuntime(req).getStudioMediaStorageStats();
+      res.json({ mediaStats: stats, cleanupPreview: stats.cleanupPreview });
+    } catch (err2) {
+      sendRouteError(res, err2, 400, "Gagal memuat pratinjau penyimpanan media Studio.");
+    }
+  });
+  router.post("/bot/studio/storage/warning/dismiss", (req, res) => {
+    try {
+      const mediaStats = resolveRuntime(req).dismissStudioStorageWarning();
+      res.json({ ok: true, mediaStats });
+    } catch (err2) {
+      sendRouteError(res, err2, 400, "Gagal menutup peringatan penyimpanan media Studio.");
+    }
+  });
+  router.post("/bot/studio/storage/cleanup/approve", (req, res) => {
+    try {
+      const body = req.body ?? {};
+      if (body.confirmed !== true) {
+        res.status(400).json({
+          error: "Persetujuan eksplisit pengguna diperlukan sebelum menghapus file media Studio."
+        });
+        return;
+      }
+      let recordIds;
+      if (body.recordIds !== void 0) {
+        if (!Array.isArray(body.recordIds) || body.recordIds.length === 0) {
+          res.status(400).json({ error: "Pilih minimal satu file media untuk dibersihkan." });
+          return;
+        }
+        recordIds = [];
+        for (const rawId of body.recordIds) {
+          const id = String(rawId ?? "").trim();
+          if (!id || id.includes("..") || id.includes("/") || id.includes("\\")) {
+            res.status(400).json({ error: "Invalid studio media record id." });
+            return;
+          }
+          recordIds.push(id);
+        }
+      }
+      const result = resolveRuntime(req).approveStudioMediaCleanup({ recordIds });
+      if (!result.ok) {
+        res.status(result.code === "CLEANUP_IN_PROGRESS" ? 409 : 400).json({ error: result.error });
+        return;
+      }
+      res.json(result);
+    } catch (err2) {
+      sendRouteError(res, err2, 400, "Gagal membersihkan media Studio yang disetujui.");
     }
   });
   router.post("/bot/studio/media/:recordId/retry", (req, res) => {
