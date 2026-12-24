@@ -956,12 +956,20 @@ export const controlApiClient = {
   },
   getStudioMessages: (
     chatId: string,
-    params?: { limit?: number; before?: number; beforeMessageId?: string },
+    params?: {
+      limit?: number;
+      before?: number;
+      beforeArchivedAtMs?: number;
+      beforeMessageId?: string;
+    },
     requestInit?: { signal?: AbortSignal }
   ) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set('limit', String(params.limit));
     if (typeof params?.before === 'number') qs.set('before', String(params.before));
+    if (typeof params?.beforeArchivedAtMs === 'number') {
+      qs.set('beforeArchivedAtMs', String(params.beforeArchivedAtMs));
+    }
     if (params?.beforeMessageId) qs.set('beforeMessageId', params.beforeMessageId);
     const q = qs.toString();
     return apiJson<StudioMessagesResponse>(

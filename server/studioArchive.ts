@@ -27,6 +27,7 @@ import type {
   StudioConversationSummary,
   StudioConversationsResponse,
   StudioFilterCategory,
+  StudioGroupParticipant,
   StudioHistorySyncStatus,
   StudioLocationPayload,
   StudioMediaArchiveSettings,
@@ -77,6 +78,11 @@ interface PersistedConversationMeta {
   chatType: StudioChatType;
   displayName: string;
   identityLabel: string;
+  avatarUrl?: string;
+  groupSize?: number;
+  groupDescription?: string;
+  groupParticipants?: StudioGroupParticipant[];
+  groupMetadataStatus?: 'RESOLVED' | 'MISSING_METADATA' | 'UNAVAILABLE';
   archived: boolean;
   archivedAtMs?: number;
   updatedAtMs: number;
@@ -801,6 +807,16 @@ export class StudioArchiveStore {
             chatType: val.chatType === 'GROUP' || isGroupTransportJid(chatId) ? 'GROUP' : 'PERSONAL',
             displayName: sanitizeDisplayName(val.displayName, chatId.split('@')[0] || 'Kontak'),
             identityLabel: String(val.identityLabel || '').slice(0, 64),
+            avatarUrl: typeof val.avatarUrl === 'string' && /^https?:\/\//i.test(val.avatarUrl) ? val.avatarUrl.slice(0, 500) : undefined,
+            groupSize: typeof val.groupSize === 'number' && Number.isFinite(val.groupSize) ? Math.max(0, Math.floor(val.groupSize)) : undefined,
+            groupDescription: typeof val.groupDescription === 'string' && val.groupDescription.trim() ? val.groupDescription.trim().slice(0, 1000) : undefined,
+            groupParticipants: Array.isArray(val.groupParticipants) ? val.groupParticipants.slice(0, 200) : undefined,
+            groupMetadataStatus:
+              val.groupMetadataStatus === 'RESOLVED' ||
+              val.groupMetadataStatus === 'MISSING_METADATA' ||
+              val.groupMetadataStatus === 'UNAVAILABLE'
+                ? val.groupMetadataStatus
+                : undefined,
             archived: val.archived === true,
             archivedAtMs: typeof val.archivedAtMs === 'number' ? val.archivedAtMs : undefined,
             updatedAtMs: typeof val.updatedAtMs === 'number' ? val.updatedAtMs : Date.now(),
@@ -1258,12 +1274,15 @@ export class StudioArchiveStore {
   ): { displayName: string; identityLabel: string } {
     const cfg = this.configManager.get();
     if (isGroupTransportJid(chatId)) {
-      const subject = this.callbacks.getGroupSubject?.(chatId);
+      const existingConv = this.conversations.get(chatId);
+      const callbackSubject = this.callbacks.getGroupSubject?.(chatId);
+      const fallback = `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim();
+      const persistedSubject =
+        existingConv?.displayName && existingConv.displayName !== fallback
+          ? existingConv.displayName
+          : undefined;
       return {
-        displayName: sanitizeDisplayName(
-          subject,
-          `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim()
-        ),
+        displayName: sanitizeDisplayName(callbackSubject || persistedSubject, fallback),
         identityLabel: chatId,
       };
     }
@@ -1278,6 +1297,189 @@ export class StudioArchiveStore {
       : 'Kontak WhatsApp';
     const displayName = sanitizeDisplayName(contact?.name, cleanPush || identityLabel);
     return { displayName, identityLabel };
+  }
+
+  private resolveParticipantDisplay(participantJid?: string, pushName?: string): string {
+    const cleanPush = sanitizeDisplayName(pushName, '');
+    if (cleanPush) return cleanPush;
+    const raw = String(participantJid ?? '').trim();
+    if (!raw) return 'Anggota';
+    const norm = sanitizeStudioChatId(raw);
+    const contact = this.contactManager.getAll().find((c) => {
+      const cNorm = sanitizeStudioChatId(c.jid);
+      return cNorm && cNorm === norm;
+    });
+    const contactName = sanitizeDisplayName(contact?.name, '');
+    if (contactName) return contactName;
+    if (isPhoneNumberJid(norm)) {
+      const digits = norm.split('@')[0] || '';
+      if (digits) return `+${maskPhoneNumber(digits, this.configManager.get().sensorNomor)}`;
+    }
+    return 'Anggota';
+  }
+
+  /** Returns the known group subject stored in Studio (if resolved). */
+  getGroupSubject(groupJidRaw: string): string | undefined {
+    const chatId = sanitizeStudioChatId(groupJidRaw);
+    if (!chatId || !isGroupTransportJid(chatId)) return undefined;
+    const existing = this.conversations.get(chatId);
+    if (!existing) return undefined;
+    const fallback = `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim();
+    return existing.displayName && existing.displayName !== fallback
+      ? existing.displayName
+      : undefined;
+  }
+
+  /**
+   * Upserts sanitized group metadata (subject, description, size, participants)
+   * without overwriting archived messages or forcing conversation creation if empty.
+   */
+  upsertGroupMetadata(input: {
+    groupJid: string;
+    subject?: string;
+    description?: string;
+    size?: number;
+    avatarUrl?: string;
+    participants?: Array<{
+      id: string;
+      phoneNumber?: string;
+      admin?: string | null;
+      name?: string;
+    }>;
+    metadataStatus?: 'RESOLVED' | 'MISSING_METADATA' | 'UNAVAILABLE';
+  }): boolean {
+    const chatId = sanitizeStudioChatId(input.groupJid);
+    if (!chatId || !isGroupTransportJid(chatId)) return false;
+
+    const existing = this.conversations.get(chatId);
+    const fallback = `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim();
+    const subjectClean = sanitizeDisplayName(input.subject, '');
+    const nextDisplayName = subjectClean || existing?.displayName || fallback;
+
+    const cfg = this.configManager.get();
+    const contacts = this.contactManager.getAll();
+    const mappedParticipants: StudioGroupParticipant[] | undefined = Array.isArray(input.participants)
+      ? input.participants
+          .filter((p) => p && typeof p.id === 'string' && p.id.trim().length > 0)
+          .slice(0, 200)
+          .map((p) => {
+            const jidRaw = p.id.trim();
+            const phoneJid = p.phoneNumber && isPhoneNumberJid(p.phoneNumber) ? p.phoneNumber : jidRaw;
+            const normPhone = sanitizeStudioChatId(phoneJid);
+            const digits = isPhoneNumberJid(normPhone) ? normPhone.split('@')[0] || '' : '';
+            const identityLabel = digits ? `+${maskPhoneNumber(digits, cfg.sensorNomor)}` : 'Anggota';
+            const contactMatch = contacts.find((c) => {
+              const cNorm = sanitizeStudioChatId(c.jid);
+              return cNorm === sanitizeStudioChatId(jidRaw) || (normPhone && cNorm === normPhone);
+            });
+            const role: StudioGroupParticipant['role'] =
+              p.admin === 'superadmin' ? 'OWNER' : p.admin === 'admin' ? 'ADMIN' : 'MEMBER';
+            return {
+              jid: sanitizeStudioChatId(jidRaw) || jidRaw,
+              displayName: sanitizeDisplayName(p.name || contactMatch?.name, identityLabel),
+              identityLabel,
+              role,
+            };
+          })
+      : existing?.groupParticipants;
+
+    const nextSize =
+      typeof input.size === 'number' && Number.isFinite(input.size) && input.size >= 0
+        ? Math.floor(input.size)
+        : mappedParticipants
+          ? mappedParticipants.length
+          : existing?.groupSize;
+
+    const nextDesc =
+      typeof input.description === 'string'
+        ? input.description.trim().slice(0, 1000) || undefined
+        : existing?.groupDescription;
+
+    const nextAvatar =
+      typeof input.avatarUrl === 'string' && /^https?:\/\//i.test(input.avatarUrl)
+        ? input.avatarUrl.slice(0, 500)
+        : existing?.avatarUrl;
+
+    const nextStatus =
+      input.metadataStatus ??
+      (subjectClean || (mappedParticipants && mappedParticipants.length > 0)
+        ? 'RESOLVED'
+        : existing?.groupMetadataStatus ?? 'MISSING_METADATA');
+
+    this.conversations.set(chatId, {
+      chatId,
+      chatType: 'GROUP',
+      displayName: nextDisplayName,
+      identityLabel: chatId,
+      avatarUrl: nextAvatar,
+      groupSize: nextSize,
+      groupDescription: nextDesc,
+      groupParticipants: mappedParticipants,
+      groupMetadataStatus: nextStatus,
+      archived: existing?.archived ?? false,
+      archivedAtMs: existing?.archivedAtMs,
+      updatedAtMs: existing?.updatedAtMs ?? Date.now(),
+    });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return true;
+  }
+
+  /**
+   * Archives a deduplicated system/group timeline event (e.g., member join/leave/promote/demote).
+   * Strictly local read-only record; never sends anything to WhatsApp.
+   */
+  archiveSystemMessage(
+    chatIdRaw: string,
+    text: string,
+    eventIdRaw: string,
+    timestampMs = Date.now()
+  ): StudioMessageRecord | null {
+    const chatId = sanitizeStudioChatId(chatIdRaw);
+    const cleanText = String(text ?? '').trim().slice(0, 400);
+    const eventId = String(eventIdRaw ?? '').trim().slice(0, 140);
+    if (!chatId || !cleanText || !eventId) return null;
+
+    const messageId = `sys_${eventId}`;
+    const recordId = makeStudioMessageRecordId(chatId, messageId);
+    const existing = this.messagesById.get(recordId);
+    if (existing) return this.hydrateRecord(existing);
+
+    const isGroup = isGroupTransportJid(chatId);
+    const { displayName, identityLabel } = this.resolveContactDisplayName(chatId);
+    const record: StudioMessageRecord = {
+      id: recordId,
+      chatId,
+      messageId,
+      senderId: 'system',
+      senderName: 'Sistem',
+      timestampMs: Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : Date.now(),
+      direction: 'INCOMING',
+      messageKind: 'TEXT',
+      textContent: cleanText,
+      mediaAvailability: 'NONE',
+      isSystem: true,
+      sourceMeta: { sourceType: 'LIVE', contentType: 'groupSystemEvent' },
+      openedInStudio: true,
+      openedInStudioAtMs: Date.now(),
+      archivedAtMs: Date.now(),
+    };
+    this.messagesById.set(recordId, record);
+
+    const existingConv = this.conversations.get(chatId);
+    this.conversations.set(chatId, {
+      ...existingConv,
+      chatId,
+      chatType: isGroup ? 'GROUP' : 'PERSONAL',
+      displayName: existingConv?.displayName || displayName,
+      identityLabel: existingConv?.identityLabel || identityLabel,
+      archived: existingConv?.archived ?? false,
+      updatedAtMs: Math.max(existingConv?.updatedAtMs ?? 0, record.timestampMs),
+    });
+
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return this.hydrateRecord(record);
   }
 
   /**
@@ -1345,7 +1547,14 @@ export class StudioArchiveStore {
     const caption =
       typeof captionRaw === 'string' && captionRaw.length > 0 ? captionRaw : undefined;
     const quoted = extractQuotedRef(msg.message);
-    const participantJid = msg.key.participantAlt || msg.key.participant || undefined;
+    const topLevelParticipant = (msg as { participant?: string | null }).participant;
+    const participantJid =
+      msg.key.participantAlt ||
+      msg.key.participant ||
+      (typeof topLevelParticipant === 'string' && topLevelParticipant.trim()
+        ? topLevelParticipant.trim()
+        : undefined) ||
+      undefined;
     const cleanPushName = sanitizeDisplayName(msg.pushName, '') || undefined;
 
     // Late-metadata merge when messageId is re-upserted (e.g., richer caption/quoted/media info)
@@ -1416,7 +1625,9 @@ export class StudioArchiveStore {
     );
     const senderName = msg.key.fromMe
       ? 'Anda'
-      : sanitizeDisplayName(msg.pushName, isGroup ? 'Anggota' : displayName);
+      : isGroup
+        ? this.resolveParticipantDisplay(participantJid, msg.pushName ?? undefined)
+        : sanitizeDisplayName(msg.pushName, displayName);
 
     const textContent = isStudioMediaKind(kind) ? '' : summary.text || '';
     const linkedMedia = this.callbacks.getCapturedMediaById?.(messageId) ?? null;
@@ -1521,6 +1732,7 @@ export class StudioArchiveStore {
 
     const existingConv = this.conversations.get(chatId);
     this.conversations.set(chatId, {
+      ...existingConv,
       chatId,
       chatType: isGroup ? 'GROUP' : 'PERSONAL',
       displayName:
@@ -2312,29 +2524,58 @@ export class StudioArchiveStore {
     };
   }
 
-  private buildConversationSummary(chatId: string): StudioConversationSummary | null {
+  private buildConversationSummary(
+    chatId: string,
+    options?: { includeParticipants?: boolean }
+  ): StudioConversationSummary | null {
     const meta = this.conversations.get(chatId);
     if (!meta) return null;
     const msgs: StudioMessageRecord[] = [];
+    let archivedMediaCount = 0;
     for (const rec of this.messagesById.values()) {
-      if (rec.chatId === chatId) msgs.push(this.hydrateRecord(rec));
+      if (rec.chatId !== chatId) continue;
+      const hydrated = this.hydrateRecord(rec);
+      msgs.push(hydrated);
+      if (isStudioMediaKind(hydrated.messageKind) && hydrated.mediaAvailability === 'AVAILABLE') {
+        archivedMediaCount += 1;
+      }
     }
     if (msgs.length === 0) return null;
-    msgs.sort((a, b) => b.timestampMs - a.timestampMs || b.messageId.localeCompare(a.messageId));
+    msgs.sort((a, b) => {
+      if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
+      const bArchived = typeof b.archivedAtMs === 'number' && Number.isFinite(b.archivedAtMs) ? b.archivedAtMs : 0;
+      const aArchived = typeof a.archivedAtMs === 'number' && Number.isFinite(a.archivedAtMs) ? a.archivedAtMs : 0;
+      if (bArchived !== aArchived) return bArchived - aArchived;
+      const byMsgId = b.messageId.localeCompare(a.messageId);
+      if (byMsgId !== 0) return byMsgId;
+      return String(b.id ?? '').localeCompare(String(a.id ?? ''));
+    });
     const latest = msgs[0];
-    const unopenedCount = msgs.filter((m) => m.direction === 'INCOMING' && !m.openedInStudio).length;
+    const unopenedCount = msgs.filter(
+      (m) => !m.isSystem && m.direction === 'INCOMING' && !m.openedInStudio
+    ).length;
     return {
       chatId: meta.chatId,
       chatType: meta.chatType,
       displayName: meta.displayName,
       identityLabel: meta.identityLabel,
+      avatarUrl: meta.avatarUrl,
       lastMessageId: latest.messageId,
       lastMessagePreview: formatPreviewText(latest),
       lastMessageKind: latest.messageKind,
       lastMessageAtMs: latest.timestampMs,
       lastMediaAvailability: latest.mediaAvailability,
+      lastMessageDirection: latest.direction,
       unopenedCount,
       messageCount: msgs.length,
+      archivedMediaCount,
+      groupSize: meta.chatType === 'GROUP' ? meta.groupSize : undefined,
+      groupDescription: meta.chatType === 'GROUP' ? meta.groupDescription : undefined,
+      groupMetadataStatus: meta.chatType === 'GROUP' ? meta.groupMetadataStatus : undefined,
+      groupParticipants:
+        meta.chatType === 'GROUP' && options?.includeParticipants
+          ? meta.groupParticipants
+          : undefined,
       archived: meta.archived,
       archivedAtMs: meta.archivedAtMs,
     };
@@ -2411,9 +2652,11 @@ export class StudioArchiveStore {
       }
 
       if (query) {
-        const hay = `${conv.displayName} ${conv.identityLabel} ${conv.lastMessagePreview}`.toLowerCase();
+        const hay = `${conv.displayName} ${conv.identityLabel} ${conv.chatId} ${conv.groupDescription || ''} ${conv.lastMessagePreview}`.toLowerCase();
         const msgMatch = chatMsgs.some((m) =>
-          `${m.textContent} ${m.caption || ''} ${m.mediaFileName || ''}`.toLowerCase().includes(query)
+          `${m.textContent} ${m.caption || ''} ${m.mediaFileName || ''} ${m.senderName || ''} ${m.participantJid || ''} ${m.senderId || ''}`
+            .toLowerCase()
+            .includes(query)
         );
         if (!hay.includes(query) && !msgMatch) return false;
       }
@@ -2439,11 +2682,20 @@ export class StudioArchiveStore {
 
   getMessages(
     chatIdRaw: string,
-    options?: { limit?: number; beforeTimestampMs?: number; beforeMessageId?: string }
+    options?: {
+      limit?: number;
+      beforeTimestampMs?: number;
+      beforeArchivedAtMs?: number;
+      beforeMessageId?: string;
+    }
   ): StudioMessagesResponse {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     const limit = Math.max(1, Math.min(200, Math.floor(Number(options?.limit) || 80)));
     const beforeTs = options?.beforeTimestampMs;
+    const beforeArchivedRaw = options?.beforeArchivedAtMs;
+    const hasBeforeArchived =
+      typeof beforeArchivedRaw === 'number' && Number.isFinite(beforeArchivedRaw);
+    const beforeArchived = hasBeforeArchived ? beforeArchivedRaw : undefined;
     const beforeMsgId =
       typeof options?.beforeMessageId === 'string' && options.beforeMessageId.trim().length > 0
         ? options.beforeMessageId.trim()
@@ -2453,8 +2705,23 @@ export class StudioArchiveStore {
     for (const rec of this.messagesById.values()) {
       if (rec.chatId !== chatId) continue;
       if (typeof beforeTs === 'number' && Number.isFinite(beforeTs)) {
-        if (beforeMsgId) {
-          // Strict (timestampMs, messageId) tuple comparison so identical-timestamp siblings are NEVER dropped
+        if (beforeMsgId && hasBeforeArchived && beforeArchived !== undefined) {
+          // Strict (timestampMs, archivedAtMs, messageId) tuple comparison so same-second replies stay ordered without dropping siblings
+          const recArchived =
+            typeof rec.archivedAtMs === 'number' && Number.isFinite(rec.archivedAtMs)
+              ? rec.archivedAtMs
+              : 0;
+          if (
+            rec.timestampMs > beforeTs ||
+            (rec.timestampMs === beforeTs && recArchived > beforeArchived) ||
+            (rec.timestampMs === beforeTs &&
+              recArchived === beforeArchived &&
+              rec.messageId.localeCompare(beforeMsgId) >= 0)
+          ) {
+            continue;
+          }
+        } else if (beforeMsgId) {
+          // Legacy 2-tuple (timestampMs, messageId) cursor fallback
           if (
             rec.timestampMs > beforeTs ||
             (rec.timestampMs === beforeTs && rec.messageId.localeCompare(beforeMsgId) >= 0)
@@ -2468,13 +2735,22 @@ export class StudioArchiveStore {
       all.push(this.hydrateRecord(rec));
     }
 
-    all.sort((a, b) => a.timestampMs - b.timestampMs || a.messageId.localeCompare(b.messageId));
+    all.sort((a, b) => {
+      if (a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
+      const aArchived = typeof a.archivedAtMs === 'number' && Number.isFinite(a.archivedAtMs) ? a.archivedAtMs : 0;
+      const bArchived = typeof b.archivedAtMs === 'number' && Number.isFinite(b.archivedAtMs) ? b.archivedAtMs : 0;
+      if (aArchived !== bArchived) return aArchived - bArchived;
+      const byMsgId = a.messageId.localeCompare(b.messageId);
+      if (byMsgId !== 0) return byMsgId;
+      return String(a.id ?? '').localeCompare(String(b.id ?? ''));
+    });
     const hasMore = all.length > limit;
     const sliced = hasMore ? all.slice(all.length - limit) : all;
     const nextCursor =
       hasMore && sliced.length > 0
         ? {
             beforeTimestampMs: sliced[0].timestampMs,
+            beforeArchivedAtMs: sliced[0].archivedAtMs,
             beforeMessageId: sliced[0].messageId,
           }
         : null;
@@ -2482,7 +2758,7 @@ export class StudioArchiveStore {
     return {
       botId: this.callbacks.botId,
       chatId,
-      conversation: this.buildConversationSummary(chatId),
+      conversation: this.buildConversationSummary(chatId, { includeParticipants: true }),
       messages: sliced,
       hasMore,
       nextCursor,

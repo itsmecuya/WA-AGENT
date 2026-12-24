@@ -550,3 +550,65 @@ test('Timestamp-tie cursor pagination, late metadata merge, edit/revoke/reaction
     h.cleanup();
   }
 });
+
+test('Same-second messages keep arrival order over lexicographical messageId with lossless 3-tuple cursor pagination', () => {
+  const h = createHarness('same-second-order');
+  const realNow = Date.now;
+  let fakeNow = 1798140350100;
+  Date.now = () => fakeNow;
+  try {
+    const chatId = '130533099106493@lid';
+    const sameTsSec = 1798140350;
+    const sequence = [
+      { id: 'ZZZ_FIRST', text: 'Pertama masuk' },
+      { id: 'AC1DEBF3C77AFC85F628AC076C3DFFA5', text: '.rvo' },
+      { id: '3EB0F3DFF8926D03D2F6C4', text: 'Balasan bot' },
+      { id: '111_LAST', text: 'Terakhir masuk' },
+    ];
+
+    for (const item of sequence) {
+      fakeNow += 120;
+      h.store.archiveMessage({
+        key: { remoteJid: chatId, id: item.id, fromMe: item.id.startsWith('3EB0') },
+        messageTimestamp: sameTsSec,
+        message: { conversation: item.text },
+      });
+    }
+
+    // Full feed must keep real arrival order despite descending messageIds.
+    const full = h.store.getMessages(chatId, { limit: 10 });
+    assert.deepEqual(
+      full.messages.map((m) => m.messageId),
+      sequence.map((s) => s.id)
+    );
+
+    // Conversation preview must pick the actual latest message ('111_LAST'), not lexicographically max ('ZZZ_FIRST').
+    const conv = h.store.getConversations().conversations.find((c) => c.chatId === chatId);
+    assert.ok(conv);
+    assert.equal(conv.lastMessageId, '111_LAST');
+    assert.match(conv.lastMessagePreview, /Terakhir masuk/);
+
+    // Paginate backwards using 3-tuple cursor (limit=1) -> zero overlap, zero drops, exact order.
+    const collected: string[] = [];
+    let cursor: { beforeTimestampMs: number; beforeArchivedAtMs?: number; beforeMessageId: string } | undefined;
+    for (let i = 0; i < 6; i += 1) {
+      const page = h.store.getMessages(chatId, {
+        limit: 1,
+        beforeTimestampMs: cursor?.beforeTimestampMs,
+        beforeArchivedAtMs: cursor?.beforeArchivedAtMs,
+        beforeMessageId: cursor?.beforeMessageId,
+      });
+      collected.unshift(...page.messages.map((m) => m.messageId));
+      if (!page.hasMore || !page.nextCursor) break;
+      assert.equal(typeof page.nextCursor.beforeArchivedAtMs, 'number');
+      cursor = page.nextCursor;
+    }
+    assert.deepEqual(
+      collected,
+      sequence.map((s) => s.id)
+    );
+  } finally {
+    Date.now = realNow;
+    h.cleanup();
+  }
+});

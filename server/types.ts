@@ -2874,6 +2874,7 @@ export interface StudioHistorySyncStatus {
 
 export interface StudioMessageCursor {
   beforeTimestampMs: number;
+  beforeArchivedAtMs?: number;
   beforeMessageId: string;
 }
 
@@ -2920,6 +2921,13 @@ export interface StudioMessageRecord {
   archivedAtMs: number;
 }
 
+export interface StudioGroupParticipant {
+  jid: string;
+  displayName: string;
+  identityLabel: string;
+  role: 'OWNER' | 'ADMIN' | 'MEMBER';
+}
+
 export interface StudioConversationSummary {
   chatId: string;
   chatType: StudioChatType;
@@ -2933,6 +2941,12 @@ export interface StudioConversationSummary {
   lastMediaAvailability: StudioMediaAvailability;
   unopenedCount: number;
   messageCount: number;
+  archivedMediaCount?: number;
+  lastMessageDirection?: StudioMessageDirection;
+  groupSize?: number;
+  groupDescription?: string;
+  groupParticipants?: StudioGroupParticipant[];
+  groupMetadataStatus?: 'RESOLVED' | 'MISSING_METADATA' | 'UNAVAILABLE';
   archived: boolean;
   archivedAtMs?: number;
 }

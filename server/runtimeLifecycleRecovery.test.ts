@@ -514,23 +514,23 @@ test('Scenario 9: Background return and lagging RESTARTING event self-heal via /
 test('Scenario 10: Android Kotlin lifecycle, Javet @V8Function arity, instanceId fencing, and watchdog contracts remain intact', () => {
   const root = process.cwd();
   const engineKt = fs.readFileSync(
-    path.join(root, 'android/app/src/main/java/com/cuyara/core/runtime/LocalNodeRuntimeEngine.kt'),
+    path.join(root, 'android/app/src/main/java/wa/agent/cuya/runtime/LocalNodeRuntimeEngine.kt'),
     'utf8'
   );
   const bridgeKt = fs.readFileSync(
-    path.join(root, 'android/app/src/main/java/com/cuyara/core/runtime/AndroidNativeMediaBridge.kt'),
+    path.join(root, 'android/app/src/main/java/wa/agent/cuya/runtime/AndroidNativeMediaBridge.kt'),
     'utf8'
   );
   const serviceKt = fs.readFileSync(
-    path.join(root, 'android/app/src/main/java/com/cuyara/core/service/BotForegroundService.kt'),
+    path.join(root, 'android/app/src/main/java/wa/agent/cuya/service/BotForegroundService.kt'),
     'utf8'
   );
   const sysBridgeKt = fs.readFileSync(
-    path.join(root, 'android/app/src/main/java/com/cuyara/core/bridge/SystemReliabilityBridge.kt'),
+    path.join(root, 'android/app/src/main/java/wa/agent/cuya/bridge/SystemReliabilityBridge.kt'),
     'utf8'
   );
   const mainActivityKt = fs.readFileSync(
-    path.join(root, 'android/app/src/main/java/com/cuyara/core/MainActivity.kt'),
+    path.join(root, 'android/app/src/main/java/wa/agent/cuya/MainActivity.kt'),
     'utf8'
   );
 

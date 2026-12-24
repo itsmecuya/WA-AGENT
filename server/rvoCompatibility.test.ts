@@ -10,6 +10,7 @@ import { StructuredBotLogger } from './logger.ts';
 import { MessageMonitor } from './messageMonitor.ts';
 import {
   RVO_COMMAND_ALIASES,
+  deriveRvoDiagnosticStatus,
   executeRvoCommand,
   isRvoCommand,
 } from './rvoService.ts';
@@ -282,6 +283,137 @@ test('RVO reports honest canonical outcomeCode and cacheMissReason without leaki
     const logsText = JSON.stringify(h.logger.getAll());
     assert.equal(logsText.includes('mediaKey='), false);
     assert.equal(logsText.includes('cacheReason=NOT_IN_CACHE'), true);
+    assert.equal(logsText.includes('quotedHasMedia=false'), true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RVO accurately reports RESTART_NO_MEDIA_PAYLOAD for persisted media stubs with and without captions', async () => {
+  const h = makeHarness();
+  try {
+    const chatId = '6281111111111@s.whatsapp.net';
+    const now = Date.now();
+
+    const makeStubLookup = (params: { id: string; text: string; hasMessageObj: boolean }) => ({
+      getCachedMessage: () => null,
+      inspectCacheLookup: () => ({
+        missReason: 'HIT' as const,
+        entry: {
+          id: params.id,
+          remoteJid: chatId,
+          senderJid: chatId,
+          senderDigits: '6281111111111',
+          senderName: 'Pengirim',
+          timestampMs: now - 5_000,
+          cachedAtMs: now - 5_000,
+          summary: {
+            text: params.text,
+            contentType: 'imageMessage',
+            mediaKind: 'IMAGE' as const,
+            hasMedia: true,
+            mimeType: 'image/jpeg',
+          },
+          rawMessage: {
+            key: { remoteJid: chatId, id: params.id, fromMe: false },
+            message: params.hasMessageObj ? { conversation: params.text } : undefined,
+          },
+        },
+      }),
+    });
+
+    // Case A: Media-only stub without caption (rawMessage.message === undefined)
+    const resNoCaption = await executeRvoCommand({
+      botId: 'rvo-bot',
+      sock: h.sock,
+      msg: {
+        key: { remoteJid: chatId, id: 'CMD_STUB_1', fromMe: false },
+        message: {
+          extendedTextMessage: {
+            text: '.rvo',
+            contextInfo: {
+              stanzaId: 'RESTART_STUB_NOCAP',
+              quotedMessage: {
+                viewOnceMessageV2: {
+                  message: { imageMessage: { mimetype: 'image/jpeg' } },
+                },
+              },
+            },
+          },
+        },
+      },
+      configManager: h.configManager,
+      messageMonitor: makeStubLookup({ id: 'RESTART_STUB_NOCAP', text: '', hasMessageObj: false }),
+      logger: h.logger,
+      patchStats: h.patchStats,
+      rememberSentId: () => {},
+      storyHandler: {
+        readCapturedMediaBufferById: () => null,
+        downloadViewOnceMediaForRvo: async () => ({ outcome: null, nonMedia: false, transientFailure: false }),
+      },
+    });
+    assert.equal(resNoCaption.ok, false);
+    assert.equal(resNoCaption.status, 'INCOMPLETE_PAYLOAD');
+    assert.equal(resNoCaption.diagnosticStatus, 'PAYLOAD_INCOMPLETE');
+    assert.equal(resNoCaption.cacheMissReason, 'RESTART_NO_MEDIA_PAYLOAD');
+    assert.equal(resNoCaption.resolvedFrom, 'QUOTED_PAYLOAD');
+
+    // Case B: Media stub WITH caption (rawMessage.message fell back to { conversation: caption })
+    const resWithCaption = await executeRvoCommand({
+      botId: 'rvo-bot',
+      sock: h.sock,
+      msg: {
+        key: { remoteJid: chatId, id: 'CMD_STUB_2', fromMe: false },
+        message: {
+          extendedTextMessage: {
+            text: '.rvo',
+            contextInfo: {
+              stanzaId: 'RESTART_STUB_CAP',
+              quotedMessage: {
+                viewOnceMessageV2: {
+                  message: { imageMessage: { mimetype: 'image/jpeg', caption: 'rahasia' } },
+                },
+              },
+            },
+          },
+        },
+      },
+      configManager: h.configManager,
+      messageMonitor: makeStubLookup({ id: 'RESTART_STUB_CAP', text: 'rahasia', hasMessageObj: true }),
+      logger: h.logger,
+      patchStats: h.patchStats,
+      rememberSentId: () => {},
+      storyHandler: {
+        readCapturedMediaBufferById: () => null,
+        downloadViewOnceMediaForRvo: async () => ({ outcome: null, nonMedia: false, transientFailure: false }),
+      },
+    });
+    assert.equal(resWithCaption.ok, false);
+    assert.equal(resWithCaption.status, 'INCOMPLETE_PAYLOAD');
+    assert.equal(resWithCaption.diagnosticStatus, 'PAYLOAD_INCOMPLETE');
+    assert.equal(resWithCaption.cacheMissReason, 'RESTART_NO_MEDIA_PAYLOAD');
+    assert.equal(resWithCaption.resolvedFrom, 'QUOTED_PAYLOAD');
+
+    const logsText = JSON.stringify(h.logger.getAll());
+    assert.equal(logsText.includes('cacheReason=RESTART_NO_MEDIA_PAYLOAD'), true);
+    assert.equal(logsText.includes('mediaKey='), false);
+
+    assert.equal(
+      deriveRvoDiagnosticStatus({
+        ok: false,
+        status: 'NOT_FOUND',
+        cacheMissReason: 'RESTART_NO_MEDIA_PAYLOAD',
+      }),
+      'RESTART_NO_MEDIA_PAYLOAD'
+    );
+    assert.equal(
+      deriveRvoDiagnosticStatus({
+        ok: false,
+        status: 'NOT_FOUND',
+        cacheMissReason: 'NOT_IN_CACHE',
+      }),
+      'CACHE_MISS'
+    );
   } finally {
     h.cleanup();
   }

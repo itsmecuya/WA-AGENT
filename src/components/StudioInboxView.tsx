@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -41,6 +41,14 @@ import type {
   StudioRetentionPolicy,
 } from '../core/autoReadStoryTypes';
 import { controlApiClient } from '../core/controlApiClient';
+import {
+  DEFAULT_NEAR_BOTTOM_THRESHOLD_PX,
+  areStudioMessageListsEqual,
+  computePrependedScrollTop,
+  countNewTrailingMessages,
+  isNearScrollBottom,
+  mergeStudioMessages,
+} from '../core/studioChatScroll';
 import {
   STUDIO_DEMO_MEDIA_URLS,
   STUDIO_DEMO_RETENTION,
@@ -216,7 +224,33 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     message: string;
     type: 'success' | 'error' | 'info';
   } | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [unreadNewCount, setUnreadNewCount] = useState(0);
+  const [activeConvDetail, setActiveConvDetail] = useState<StudioConversationSummary | null>(null);
+  const [showGroupInfo, setShowGroupInfo] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesContentRef = useRef<HTMLDivElement | null>(null);
+  const selectedChatIdRef = useRef<string | null>(null);
+  const messagesRef = useRef<StudioMessageRecord[]>([]);
+  const isNearBottomRef = useRef(true);
+  const initialPinActiveRef = useRef(false);
+  const scrollIntentRef = useRef<'NONE' | 'INIT_BOTTOM' | 'PREPEND_PRESERVE' | 'STICK_BOTTOM'>('NONE');
+  const prependSnapshotRef = useRef<{
+    chatId: string;
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
+  const isLoadingOlderRef = useRef(false);
+  const isPollingActiveRef = useRef(false);
+  const chatEpochRef = useRef(0);
+
+  useEffect(() => {
+    selectedChatIdRef.current = selectedChatId;
+  }, [selectedChatId]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const notify = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -237,6 +271,126 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
 
   const listReqIdRef = useRef(0);
   const msgReqIdRef = useRef(0);
+
+  const resetActiveChatView = useCallback(() => {
+    chatEpochRef.current += 1;
+    msgReqIdRef.current += 1;
+    isLoadingOlderRef.current = false;
+    prependSnapshotRef.current = null;
+    scrollIntentRef.current = 'NONE';
+    initialPinActiveRef.current = false;
+    isNearBottomRef.current = true;
+    setSelectedChatId(null);
+    setMessages([]);
+    setHasMoreMessages(false);
+    setNextCursor(null);
+    setBrokenMediaIds({});
+    setShowJumpToLatest(false);
+    setUnreadNewCount(0);
+    setActiveConvDetail(null);
+    setShowGroupInfo(false);
+  }, []);
+
+  const pinIfFollowingBottom = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    if (isLoadingOlderRef.current || scrollIntentRef.current === 'PREPEND_PRESERVE') return;
+    if (!initialPinActiveRef.current && !isNearBottomRef.current) return;
+    container.scrollTop = container.scrollHeight;
+    isNearBottomRef.current = true;
+  }, []);
+
+  const scrollToLatestMessage = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    isNearBottomRef.current = true;
+    initialPinActiveRef.current = true;
+    scrollIntentRef.current = 'NONE';
+    setShowJumpToLatest(false);
+    setUnreadNewCount(0);
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ top: container.scrollHeight, behavior });
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    if (scrollIntentRef.current === 'PREPEND_PRESERVE') return;
+    const near = isNearScrollBottom(
+      {
+        scrollTop: container.scrollTop,
+        scrollHeight: container.scrollHeight,
+        clientHeight: container.clientHeight,
+      },
+      DEFAULT_NEAR_BOTTOM_THRESHOLD_PX
+    );
+    isNearBottomRef.current = near;
+    if (!near) {
+      initialPinActiveRef.current = false;
+      setShowJumpToLatest(true);
+    } else {
+      setShowJumpToLatest(false);
+      setUnreadNewCount(0);
+    }
+  }, []);
+
+  const handleUserScrollUpIntent = useCallback(() => {
+    initialPinActiveRef.current = false;
+  }, []);
+
+  // Deterministic DOM-commit scroll positioning (no arbitrary setTimeout)
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container || !selectedChatId) return;
+
+    const intent = scrollIntentRef.current;
+    if (intent === 'PREPEND_PRESERVE') {
+      const snap = prependSnapshotRef.current;
+      if (snap && snap.chatId === selectedChatId) {
+        container.scrollTop = computePrependedScrollTop({
+          prevScrollTop: snap.prevScrollTop,
+          prevScrollHeight: snap.prevScrollHeight,
+          nextScrollHeight: container.scrollHeight,
+        });
+      }
+      prependSnapshotRef.current = null;
+      scrollIntentRef.current = 'NONE';
+      return;
+    }
+
+    if (intent === 'INIT_BOTTOM') {
+      if (messages.length === 0) return;
+      container.scrollTop = container.scrollHeight;
+      isNearBottomRef.current = true;
+      setShowJumpToLatest(false);
+      setUnreadNewCount(0);
+      scrollIntentRef.current = 'NONE';
+      return;
+    }
+
+    if (intent === 'STICK_BOTTOM') {
+      container.scrollTop = container.scrollHeight;
+      isNearBottomRef.current = true;
+      setShowJumpToLatest(false);
+      setUnreadNewCount(0);
+      scrollIntentRef.current = 'NONE';
+    }
+  }, [messages, selectedChatId]);
+
+  // Keep pinned to latest message if media/layout resizes during initial open or sticky-bottom mode
+  useEffect(() => {
+    if (!selectedChatId) return;
+    const contentEl = messagesContentRef.current;
+    if (!contentEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      pinIfFollowingBottom();
+    });
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, [pinIfFollowingBottom, selectedChatId]);
 
   useEffect(() => {
     if (isMock) setDemoMode(true);
@@ -315,11 +469,21 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
 
   const loadMessagesForChat = useCallback(
     async (chatId: string, cursor?: StudioMessageCursor | null) => {
+      if (cursor && isLoadingOlderRef.current) return;
+      const epoch = chatEpochRef.current;
       const reqId = ++msgReqIdRef.current;
+      if (cursor) {
+        isLoadingOlderRef.current = true;
+      } else {
+        isLoadingOlderRef.current = false;
+        prependSnapshotRef.current = null;
+        scrollIntentRef.current = 'INIT_BOTTOM';
+        initialPinActiveRef.current = true;
+        isNearBottomRef.current = true;
+        setShowJumpToLatest(false);
+        setUnreadNewCount(0);
+      }
       setLoadingMessages(true);
-      const container = messagesContainerRef.current;
-      const prevScrollHeight = cursor && container ? container.scrollHeight : 0;
-      const prevScrollTop = cursor && container ? container.scrollTop : 0;
       try {
         if (demoMode) {
           const res = buildDemoMessagesResponse({
@@ -327,8 +491,8 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             messages: demoMessages,
             archivedMap: demoArchived,
           });
-          if (reqId !== msgReqIdRef.current) return;
-          setMessages(res.messages);
+          if (reqId !== msgReqIdRef.current || epoch !== chatEpochRef.current) return;
+          setMessages(mergeStudioMessages([], res.messages));
           setHasMoreMessages(false);
           setNextCursor(null);
           // Mark opened strictly in local Studio demo state (never touches WhatsApp)
@@ -345,35 +509,55 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         const res = await controlApiClient.getStudioMessages(chatId, {
           limit: 80,
           before: cursor?.beforeTimestampMs,
+          beforeArchivedAtMs: cursor?.beforeArchivedAtMs,
           beforeMessageId: cursor?.beforeMessageId,
         });
-        if (reqId !== msgReqIdRef.current) return;
+        if (
+          reqId !== msgReqIdRef.current ||
+          epoch !== chatEpochRef.current ||
+          selectedChatIdRef.current !== chatId
+        ) {
+          return;
+        }
+
         if (cursor) {
-          setMessages((prev) => {
-            const existing = new Set(prev.map((p) => p.id));
-            const older = res.messages.filter((m) => !existing.has(m.id));
-            return [...older, ...prev];
-          });
-          window.requestAnimationFrame(() => {
-            if (container) {
-              const delta = container.scrollHeight - prevScrollHeight;
-              container.scrollTop = prevScrollTop + Math.max(0, delta);
-            }
-          });
+          const liveContainer = messagesContainerRef.current;
+          prependSnapshotRef.current = liveContainer
+            ? {
+                chatId,
+                prevScrollHeight: liveContainer.scrollHeight,
+                prevScrollTop: liveContainer.scrollTop,
+              }
+            : null;
+          scrollIntentRef.current = 'PREPEND_PRESERVE';
+          setMessages((prev) => mergeStudioMessages(prev, res.messages));
+          setHasMoreMessages(res.hasMore);
+          setNextCursor(res.nextCursor ?? null);
+          if (res.conversation) setActiveConvDetail(res.conversation);
         } else {
           setBrokenMediaIds({});
-          setMessages(res.messages);
+          scrollIntentRef.current = 'INIT_BOTTOM';
+          initialPinActiveRef.current = true;
+          isNearBottomRef.current = true;
+          setShowJumpToLatest(false);
+          setUnreadNewCount(0);
+          setMessages(mergeStudioMessages([], res.messages));
+          setHasMoreMessages(res.hasMore);
+          setNextCursor(res.nextCursor ?? null);
+          setActiveConvDetail(res.conversation ?? null);
           await controlApiClient.openStudioConversation(chatId).catch(() => undefined);
-          if (reqId !== msgReqIdRef.current) return;
+          if (reqId !== msgReqIdRef.current || epoch !== chatEpochRef.current) return;
           setConversations((prev) =>
             prev.map((c) => (c.chatId === chatId ? { ...c, unopenedCount: 0 } : c))
           );
         }
-        setHasMoreMessages(res.hasMore);
-        setNextCursor(res.nextCursor ?? null);
         setReadReceiptPolicy(res.readReceiptPolicy);
       } catch (err) {
-        if (reqId !== msgReqIdRef.current) return;
+        if (reqId !== msgReqIdRef.current || epoch !== chatEpochRef.current) return;
+        if (cursor) {
+          prependSnapshotRef.current = null;
+          scrollIntentRef.current = 'NONE';
+        }
         notify(
           err instanceof Error
             ? err.message
@@ -383,24 +567,114 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           'error'
         );
       } finally {
+        if (cursor) isLoadingOlderRef.current = false;
         if (reqId === msgReqIdRef.current) setLoadingMessages(false);
       }
     },
     [demoArchived, demoMessages, demoMode, isEn, notify]
   );
 
+  // Silent live refresh for the currently open chat so incoming/outgoing messages appear
+  // without duplicates, forcing scroll only when the user is already near the bottom.
+  useEffect(() => {
+    if (demoMode || !selectedChatId) return;
+    const pollActiveChat = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (isLoadingOlderRef.current || isPollingActiveRef.current) return;
+      const activeId = selectedChatIdRef.current;
+      const pollEpoch = chatEpochRef.current;
+      if (!activeId) return;
+
+      isPollingActiveRef.current = true;
+      try {
+        const res = await controlApiClient.getStudioMessages(activeId, { limit: 80 });
+        if (
+          pollEpoch !== chatEpochRef.current ||
+          selectedChatIdRef.current !== activeId ||
+          isLoadingOlderRef.current
+        ) {
+          return;
+        }
+        const prev = messagesRef.current;
+        if (prev.length === 0) {
+          if (res.messages.length > 0) {
+            scrollIntentRef.current = 'INIT_BOTTOM';
+            initialPinActiveRef.current = true;
+            isNearBottomRef.current = true;
+            setMessages(mergeStudioMessages([], res.messages));
+            setHasMoreMessages(res.hasMore);
+            setNextCursor(res.nextCursor ?? null);
+          }
+          setReadReceiptPolicy(res.readReceiptPolicy);
+          return;
+        }
+
+        const addedTrailing = countNewTrailingMessages(prev, res.messages);
+        const merged = mergeStudioMessages(prev, res.messages);
+        if (areStudioMessageListsEqual(prev, merged)) return;
+
+        if (addedTrailing > 0) {
+          if (isNearBottomRef.current) {
+            scrollIntentRef.current = 'STICK_BOTTOM';
+          } else {
+            setUnreadNewCount((n) => n + addedTrailing);
+            setShowJumpToLatest(true);
+          }
+          void loadConversations();
+        }
+        setMessages(merged);
+        setReadReceiptPolicy(res.readReceiptPolicy);
+      } catch {
+        // Silent background poll failure must never spam user toasts
+      } finally {
+        isPollingActiveRef.current = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollActiveChat();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [demoMode, loadConversations, selectedChatId]);
+
   const handleSelectConversation = useCallback(
     (conv: StudioConversationSummary) => {
+      const switching = conv.chatId !== selectedChatIdRef.current;
+      if (switching) {
+        chatEpochRef.current += 1;
+        isLoadingOlderRef.current = false;
+        prependSnapshotRef.current = null;
+        setMessages([]);
+        setHasMoreMessages(false);
+        setNextCursor(null);
+        setBrokenMediaIds({});
+        setActiveConvDetail(null);
+        setShowGroupInfo(false);
+      }
+      selectedChatIdRef.current = conv.chatId;
+      scrollIntentRef.current = 'INIT_BOTTOM';
+      initialPinActiveRef.current = true;
+      isNearBottomRef.current = true;
+      setShowJumpToLatest(false);
+      setUnreadNewCount(0);
       setSelectedChatId(conv.chatId);
       void loadMessagesForChat(conv.chatId);
     },
     [loadMessagesForChat]
   );
 
-  const activeConversation = useMemo(
-    () => conversations.find((c) => c.chatId === selectedChatId) ?? null,
-    [conversations, selectedChatId]
-  );
+  const activeConversation = useMemo(() => {
+    const fromList = conversations.find((c) => c.chatId === selectedChatId) ?? null;
+    if (activeConvDetail && activeConvDetail.chatId === selectedChatId) {
+      return {
+        ...fromList,
+        ...activeConvDetail,
+        unopenedCount: fromList?.unopenedCount ?? activeConvDetail.unopenedCount,
+        archived: fromList?.archived ?? activeConvDetail.archived,
+      };
+    }
+    return fromList;
+  }, [activeConvDetail, conversations, selectedChatId]);
 
   const resolveMediaUrl = useCallback(
     (record: StudioMessageRecord, download = false): string | null => {
@@ -452,8 +726,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     if (demoMode) {
       setDemoMessages((prev) => prev.filter((m) => m.chatId !== conv.chatId));
       if (selectedChatId === conv.chatId) {
-        setSelectedChatId(null);
-        setMessages([]);
+        resetActiveChatView();
       }
       notify(isEn ? 'Deleted from Preview inbox.' : 'Dihapus dari inbox Preview.', 'success');
       return;
@@ -461,8 +734,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     try {
       await controlApiClient.deleteStudioConversation(conv.chatId, true);
       if (selectedChatId === conv.chatId) {
-        setSelectedChatId(null);
-        setMessages([]);
+        resetActiveChatView();
       }
       await loadConversations();
       notify(
@@ -478,15 +750,13 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     setConfirmClearAll(false);
     if (demoMode) {
       setDemoMessages([]);
-      setSelectedChatId(null);
-      setMessages([]);
+      resetActiveChatView();
       notify(isEn ? 'Preview archive cleared.' : 'Arsip Preview dibersihkan.', 'success');
       return;
     }
     try {
       await controlApiClient.clearStudioArchive(true);
-      setSelectedChatId(null);
-      setMessages([]);
+      resetActiveChatView();
       await loadConversations();
       notify(isEn ? 'Local archive cleared.' : 'Arsip lokal dibersihkan.', 'success');
     } catch (err) {
@@ -681,6 +951,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
               alt={msg.caption || msg.mediaFileName || 'Image'}
               className="max-h-72 w-full object-cover"
               loading="lazy"
+              onLoad={pinIfFollowingBottom}
               onError={() => setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))}
             />
           </button>
@@ -692,6 +963,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             alt="Sticker"
             className="h-28 w-28 object-contain"
             loading="lazy"
+            onLoad={pinIfFollowingBottom}
             onError={() => setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))}
           />
         )}
@@ -705,6 +977,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             autoPlay={msg.messageKind === 'GIF'}
             loop={msg.messageKind === 'GIF'}
             muted={msg.messageKind === 'GIF'}
+            onLoadedMetadata={pinIfFollowingBottom}
             className="max-h-72 w-full rounded-xl border border-[var(--md-outline-variant)]/40 bg-black"
           />
         )}
@@ -888,8 +1161,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              setSelectedChatId(null);
-              setMessages([]);
+              resetActiveChatView();
               setDemoMode((v) => !v);
             }}
             className={`min-h-[38px] whitespace-nowrap shrink-0 rounded-xl border px-3 text-[12px] font-semibold transition-colors ${
@@ -1042,10 +1314,10 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
       )}
 
       {/* Main split pane */}
-      <div className="lg-card grid min-h-[540px] flex-1 grid-cols-1 overflow-hidden rounded-2xl lg:grid-cols-[340px_1fr]">
+      <div className="lg-card grid h-[calc(100dvh-15rem)] min-h-[420px] grid-cols-1 overflow-hidden rounded-2xl sm:h-[calc(100dvh-13.5rem)] lg:h-[calc(100dvh-12rem)] lg:min-h-[520px] lg:max-h-[840px] lg:grid-cols-[340px_1fr]">
         {/* Conversation list pane */}
         <section
-          className={`flex flex-col border-b border-[var(--md-outline-variant)]/40 lg:border-b-0 lg:border-r ${
+          className={`flex min-h-0 flex-col overflow-hidden border-b border-[var(--md-outline-variant)]/40 lg:border-b-0 lg:border-r ${
             selectedChatId ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -1140,6 +1412,8 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
 
             {conversations.map((conv) => {
               const selected = conv.chatId === selectedChatId;
+              const isGroupRow = conv.chatType === 'GROUP';
+              const archivedMedia = conv.archivedMediaCount ?? 0;
               return (
                 <button
                   key={conv.chatId}
@@ -1151,8 +1425,15 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                       : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
                   }`}
                 >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--md-primary)]/14 text-[13px] font-bold text-[var(--md-primary)]">
-                    {conv.chatType === 'GROUP' ? (
+                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--md-primary)]/14 text-[13px] font-bold text-[var(--md-primary)]">
+                    {conv.avatarUrl ? (
+                      <img
+                        src={conv.avatarUrl}
+                        alt={conv.displayName}
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : isGroupRow ? (
                       <Users className="h-5 w-5" />
                     ) : (
                       getInitials(conv.displayName)
@@ -1168,8 +1449,23 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <p className="truncate text-[12.5px] text-[var(--md-on-surface-variant)]">
-                        {conv.lastMessagePreview}
+                      <p className="flex min-w-0 items-center gap-1 truncate text-[12.5px] text-[var(--md-on-surface-variant)]">
+                        {conv.lastMessageKind === 'IMAGE' || conv.lastMessageKind === 'GIF' ? (
+                          <ImageIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'VIDEO' ? (
+                          <Film className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'AUDIO' || conv.lastMessageKind === 'VOICE_NOTE' ? (
+                          <Mic className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'DOCUMENT' ? (
+                          <FileText className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'STICKER' ? (
+                          <Smile className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'LOCATION' ? (
+                          <MapPin className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : conv.lastMessageKind === 'CONTACT' ? (
+                          <UserRound className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : null}
+                        <span className="truncate">{conv.lastMessagePreview}</span>
                       </p>
                       {conv.unopenedCount > 0 && (
                         <span className="shrink-0 text-[11px] font-bold text-[var(--md-primary)] tabular-nums">
@@ -1178,7 +1474,10 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                       )}
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-[var(--md-on-surface-variant)]/75">
-                      {conv.chatType === 'GROUP' ? (isEn ? 'Group' : 'Grup') : conv.identityLabel}
+                      {isGroupRow
+                        ? `${isEn ? 'Group' : 'Grup'}${typeof conv.groupSize === 'number' && conv.groupSize > 0 ? ` · ${conv.groupSize} ${isEn ? 'members' : 'anggota'}` : ''}`
+                        : conv.identityLabel}
+                      {archivedMedia > 0 ? ` · ${archivedMedia} media` : ''}
                       {conv.archived ? ` · ${isEn ? 'Archived' : 'Arsip'}` : ''}
                     </p>
                   </div>
@@ -1190,7 +1489,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
 
         {/* Conversation viewer pane */}
         <section
-          className={`flex min-h-[480px] flex-col ${selectedChatId ? 'flex' : 'hidden lg:flex'}`}
+          className={`flex min-h-0 flex-col overflow-hidden ${selectedChatId ? 'flex' : 'hidden lg:flex'}`}
         >
           {!activeConversation && !selectedChatId ? (
             <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -1211,10 +1510,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedChatId(null);
-                      setMessages([]);
-                    }}
+                    onClick={resetActiveChatView}
                     className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-[var(--md-on-surface)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] lg:hidden"
                     aria-label={isEn ? 'Back' : 'Kembali'}
                   >
@@ -1225,14 +1521,34 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                       {activeConversation?.displayName || selectedChatId}
                     </h2>
                     <p className="truncate text-[11.5px] text-[var(--md-on-surface-variant)]">
-                      {activeConversation?.identityLabel || ''} ·{' '}
-                      {isEn ? 'Read-only local copy' : 'Salinan lokal baca-saja'}
+                      {activeConversation?.identityLabel || ''}
+                      {activeConversation?.chatType === 'GROUP' &&
+                      typeof (activeConversation.groupSize ?? activeConversation.groupParticipants?.length) === 'number' &&
+                      (activeConversation.groupSize ?? activeConversation.groupParticipants?.length ?? 0) > 0
+                        ? ` · ${activeConversation.groupSize ?? activeConversation.groupParticipants?.length} ${isEn ? 'members' : 'anggota'}`
+                        : ''}{' '}
+                      · {isEn ? 'Read-only local copy' : 'Salinan lokal baca-saja'}
                     </p>
                   </div>
                 </div>
 
                 {activeConversation && (
                   <div className="flex shrink-0 items-center gap-1">
+                    {activeConversation.chatType === 'GROUP' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowGroupInfo((v) => !v)}
+                        className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition-colors ${
+                          showGroupInfo
+                            ? 'bg-[var(--md-primary)]/15 text-[var(--md-primary)]'
+                            : 'text-[var(--md-on-surface-variant)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                        }`}
+                        title={isEn ? 'Group info & members' : 'Info grup & anggota'}
+                        aria-label={isEn ? 'Group info & members' : 'Info grup & anggota'}
+                      >
+                        <Users className="h-4 w-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleToggleArchive(activeConversation)}
@@ -1265,95 +1581,209 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                 )}
               </div>
 
-              {/* Messages stream */}
-              <div
-                ref={messagesContainerRef}
-                className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4"
-              >
-                {hasMoreMessages && messages.length > 0 && selectedChatId && (
-                  <div className="flex justify-center pb-1">
+              {/* Optional Group Info & Members panel */}
+              {activeConversation?.chatType === 'GROUP' && showGroupInfo && (
+                <div className="max-h-56 shrink-0 overflow-y-auto border-b border-[var(--md-outline-variant)]/35 bg-[var(--md-surface)]/70 px-4 py-3 text-[12px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-semibold text-[var(--md-on-surface)]">
+                        {isEn ? 'Group Details' : 'Detail Grup'}
+                      </p>
+                      <p className="break-all font-mono text-[11px] text-[var(--md-on-surface-variant)]">
+                        {activeConversation.chatId}
+                      </p>
+                      {activeConversation.groupDescription ? (
+                        <p className="whitespace-pre-wrap text-[12px] text-[var(--md-on-surface-variant)]">
+                          {activeConversation.groupDescription}
+                        </p>
+                      ) : (
+                        <p className="italic text-[11.5px] text-[var(--md-on-surface-variant)]/75">
+                          {isEn
+                            ? 'Group description unavailable.'
+                            : 'Deskripsi grup belum tersedia.'}
+                        </p>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      disabled={loadingMessages}
-                      onClick={() =>
-                        void loadMessagesForChat(
-                          selectedChatId,
-                          nextCursor ?? {
-                            beforeTimestampMs: messages[0].timestampMs,
-                            beforeMessageId: messages[0].messageId,
-                          }
-                        )
-                      }
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--md-outline-variant)]/50 px-3 text-[12px] font-medium text-[var(--md-on-surface-variant)] hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                      onClick={() => setShowGroupInfo(false)}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--md-on-surface-variant)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                      aria-label={isEn ? 'Close group info' : 'Tutup info grup'}
                     >
-                      <ChevronDown className="h-3.5 w-3.5 rotate-180" />
-                      <span>{isEn ? 'Load older messages' : 'Muat pesan sebelumnya'}</span>
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                )}
-
-                {loadingMessages && messages.length === 0 ? (
-                  <div className="py-12 text-center text-[13px] text-[var(--md-on-surface-variant)]">
-                    {isEn ? 'Loading messages...' : 'Memuat pesan...'}
-                  </div>
-                ) : (
-                  messages.map((msg, idx) => {
-                    const isOut = msg.direction === 'OUTGOING';
-                    const currKey = getDateKey(msg.timestampMs);
-                    const prevKey = idx > 0 ? getDateKey(messages[idx - 1].timestampMs) : '';
-                    const showDateDivider = idx === 0 || currKey !== prevKey;
-                    return (
-                      <React.Fragment key={msg.id}>
-                        {showDateDivider && (
-                          <div className="my-3 flex justify-center">
-                            <span className="rounded-full border border-[var(--md-outline-variant)]/40 bg-[var(--md-surface)]/80 px-3 py-1 text-[11px] font-medium text-[var(--md-on-surface-variant)] backdrop-blur-sm">
-                              {formatDateSeparator(msg.timestampMs, isEn)}
-                            </span>
-                          </div>
-                        )}
-                        <div className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                  <div className="mt-2.5 border-t border-[var(--md-outline-variant)]/25 pt-2">
+                    <p className="mb-1.5 font-semibold text-[var(--md-on-surface)]">
+                      {isEn ? 'Members' : 'Anggota'} (
+                      {activeConversation.groupParticipants?.length ?? activeConversation.groupSize ?? 0}
+                      )
+                    </p>
+                    {activeConversation.groupParticipants && activeConversation.groupParticipants.length > 0 ? (
+                      <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                        {activeConversation.groupParticipants.map((member) => (
                           <div
-                            className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[74%] ${
-                              isOut
-                                ? 'bg-[var(--md-primary)]/14 text-[var(--md-on-surface)]'
-                                : 'border border-[var(--md-outline-variant)]/35 bg-[var(--md-surface)]/85 text-[var(--md-on-surface)]'
-                            }`}
+                            key={member.jid}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-1.5 dark:bg-white/[0.04]"
                           >
-                            {activeConversation?.chatType === 'GROUP' && !isOut && (
-                              <p className="mb-1 text-[11.5px] font-semibold text-[var(--md-primary)]">
-                                {msg.senderName}
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-[var(--md-on-surface)]">
+                                {member.displayName}
                               </p>
+                              <p className="truncate font-mono text-[10.5px] text-[var(--md-on-surface-variant)]">
+                                {member.identityLabel}
+                              </p>
+                            </div>
+                            {member.role !== 'MEMBER' && (
+                              <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--md-primary)]">
+                                {member.role === 'OWNER' ? 'Owner' : 'Admin'}
+                              </span>
                             )}
-                            {renderMessageBody(msg)}
-                            {msg.reactions && msg.reactions.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1">
-                                {msg.reactions.map((rx, rIdx) => (
-                                  <span
-                                    key={`${rx.senderId}-${rIdx}`}
-                                    className="inline-flex items-center rounded-full border border-[var(--md-outline-variant)]/40 bg-black/[0.04] px-1.5 py-0.5 text-[11px] dark:bg-white/[0.06]"
-                                    title={rx.senderName || rx.senderId}
-                                  >
-                                    {rx.emoji}
-                                  </span>
-                                ))}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="italic text-[11.5px] text-[var(--md-on-surface-variant)]/80">
+                        {isEn
+                          ? 'Member list metadata is not available yet for this group.'
+                          : 'Metadata daftar anggota belum tersedia untuk grup ini.'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Messages stream */}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <div
+                  ref={messagesContainerRef}
+                  onScroll={handleMessagesScroll}
+                  onWheel={(e) => {
+                    if (e.deltaY < 0) handleUserScrollUpIntent();
+                  }}
+                  onTouchMove={handleUserScrollUpIntent}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+                >
+                  <div ref={messagesContentRef} className="space-y-2.5">
+                    {hasMoreMessages && messages.length > 0 && selectedChatId && (
+                      <div className="flex justify-center pb-1">
+                        <button
+                          type="button"
+                          disabled={loadingMessages}
+                          onClick={() =>
+                            void loadMessagesForChat(
+                              selectedChatId,
+                              nextCursor ?? {
+                                beforeTimestampMs: messages[0].timestampMs,
+                                beforeArchivedAtMs: messages[0].archivedAtMs,
+                                beforeMessageId: messages[0].messageId,
+                              }
+                            )
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--md-outline-variant)]/50 px-3 text-[12px] font-medium text-[var(--md-on-surface-variant)] hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5 rotate-180" />
+                          <span>{isEn ? 'Load older messages' : 'Muat pesan sebelumnya'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {loadingMessages && messages.length === 0 ? (
+                      <div className="py-12 text-center text-[13px] text-[var(--md-on-surface-variant)]">
+                        {isEn ? 'Loading messages...' : 'Memuat pesan...'}
+                      </div>
+                    ) : (
+                      messages.map((msg, idx) => {
+                        const isOut = msg.direction === 'OUTGOING';
+                        const currKey = getDateKey(msg.timestampMs);
+                        const prevKey = idx > 0 ? getDateKey(messages[idx - 1].timestampMs) : '';
+                        const showDateDivider = idx === 0 || currKey !== prevKey;
+                        return (
+                          <React.Fragment key={msg.id}>
+                            {showDateDivider && (
+                              <div className="my-3 flex justify-center">
+                                <span className="rounded-full border border-[var(--md-outline-variant)]/40 bg-[var(--md-surface)]/80 px-3 py-1 text-[11px] font-medium text-[var(--md-on-surface-variant)] backdrop-blur-sm">
+                                  {formatDateSeparator(msg.timestampMs, isEn)}
+                                </span>
                               </div>
                             )}
-                            <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-[var(--md-on-surface-variant)] tabular-nums">
-                              {msg.editedAtMs && (
-                                <span className="italic">{isEn ? 'edited' : 'diedit'}</span>
-                              )}
-                              <span>{formatClock(msg.timestampMs)}</span>
-                              {!isOut && (
-                                <span>
-                                  · {isEn ? 'Local copy' : 'Salinan lokal'}
+                            {msg.isSystem ? (
+                              <div className="my-1.5 flex justify-center">
+                                <span className="max-w-[90%] rounded-lg border border-[var(--md-outline-variant)]/35 bg-black/[0.03] px-3 py-1 text-center text-[11.5px] text-[var(--md-on-surface-variant)] dark:bg-white/[0.05]">
+                                  {msg.textContent}
                                 </span>
-                              )}
+                              </div>
+                            ) : (
+                            <div className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                              <div
+                                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[74%] ${
+                                  isOut
+                                    ? 'bg-[var(--md-primary)]/14 text-[var(--md-on-surface)]'
+                                    : 'border border-[var(--md-outline-variant)]/35 bg-[var(--md-surface)]/85 text-[var(--md-on-surface)]'
+                                }`}
+                              >
+                                {activeConversation?.chatType === 'GROUP' && !isOut && (
+                                  <p className="mb-1 text-[11.5px] font-semibold text-[var(--md-primary)]">
+                                    {msg.senderName}
+                                    {msg.senderName === 'Anggota' &&
+                                    msg.participantJid &&
+                                    msg.participantJid !== activeConversation.chatId
+                                      ? ` · ${msg.participantJid.split('@')[0]?.split(':')[0]?.slice(-6) || ''}`
+                                      : ''}
+                                  </p>
+                                )}
+                                {renderMessageBody(msg)}
+                                {msg.reactions && msg.reactions.length > 0 && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {msg.reactions.map((rx, rIdx) => (
+                                      <span
+                                        key={`${rx.senderId}-${rIdx}`}
+                                        className="inline-flex items-center rounded-full border border-[var(--md-outline-variant)]/40 bg-black/[0.04] px-1.5 py-0.5 text-[11px] dark:bg-white/[0.06]"
+                                        title={rx.senderName || rx.senderId}
+                                      >
+                                        {rx.emoji}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-[var(--md-on-surface-variant)] tabular-nums">
+                                  {msg.editedAtMs && (
+                                    <span className="italic">{isEn ? 'edited' : 'diedit'}</span>
+                                  )}
+                                  <span>{formatClock(msg.timestampMs)}</span>
+                                  {!isOut && (
+                                    <span>
+                                      · {isEn ? 'Local copy' : 'Salinan lokal'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                        </div>
-                      </React.Fragment>
-                    );
-                  })
+                            )}
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {(showJumpToLatest || unreadNewCount > 0) && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToLatestMessage('smooth')}
+                    className={`absolute bottom-3 right-4 z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold shadow-md transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)] ${
+                      unreadNewCount > 0
+                        ? 'bg-[var(--md-primary)] text-[var(--md-on-primary)] hover:opacity-95'
+                        : 'border border-[var(--md-outline-variant)]/60 bg-[var(--md-surface)]/95 text-[var(--md-on-surface)] backdrop-blur-sm hover:bg-[var(--md-surface)]'
+                    }`}
+                    aria-label={isEn ? 'Jump to latest messages' : 'Pesan Terbaru'}
+                  >
+                    <ChevronDown className="h-4 w-4 shrink-0" />
+                    <span>
+                      {isEn ? 'Latest Messages' : 'Pesan Terbaru'}
+                      {unreadNewCount > 0 ? ` (${unreadNewCount})` : ''}
+                    </span>
+                  </button>
                 )}
               </div>
 

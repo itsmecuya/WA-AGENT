@@ -1347,6 +1347,7 @@ export class WhatsAppBotRuntime {
         botId: this.botId,
         getCapturedMediaById: (id) => this.storyHandler.getCapturedMediaById(id),
         getAutoReadChatEnabled: () => this.groupAutomation.isFeatureEnabled('auto.read'),
+        getGroupSubject: (groupJid) => this.studioArchive.getGroupSubject(groupJid),
         fullHistorySyncEnabled: false,
       }
     );
@@ -2963,7 +2964,12 @@ export class WhatsAppBotRuntime {
 
   getStudioMessages(
     chatId: string,
-    options?: { limit?: number; beforeTimestampMs?: number; beforeMessageId?: string }
+    options?: {
+      limit?: number;
+      beforeTimestampMs?: number;
+      beforeArchivedAtMs?: number;
+      beforeMessageId?: string;
+    }
   ): StudioMessagesResponse {
     return this.studioArchive.getMessages(chatId, options);
   }
@@ -3065,6 +3071,40 @@ export class WhatsAppBotRuntime {
       this.studioArchive.enqueueMediaArchive(msg, this.createStudioMediaDownloader(sock));
     } catch {
       // Non-fatal: never disrupt message handling if Studio media archival fails
+    }
+  }
+
+  private async syncStudioGroupsDirectory(sock: WASocket): Promise<void> {
+    if (!sock?.user || typeof sock.groupFetchAllParticipating !== 'function') return;
+    try {
+      const participating = await sock.groupFetchAllParticipating();
+      for (const [mapKey, rawGroup] of Object.entries(participating ?? {})) {
+        const gJid = toBaileysGroupJid(rawGroup?.id || mapKey) || rawGroup?.id || mapKey;
+        if (!gJid || !isGroupTransportJid(gJid)) continue;
+        const participants = Array.isArray(rawGroup?.participants)
+          ? rawGroup.participants
+              .filter((p) => p && typeof p.id === 'string' && p.id.trim())
+              .map((p) => ({
+                id: p.id,
+                phoneNumber: (p as { phoneNumber?: string }).phoneNumber,
+                admin: p.admin ?? null,
+              }))
+          : undefined;
+        this.studioArchive.upsertGroupMetadata({
+          groupJid: gJid,
+          subject: typeof rawGroup?.subject === 'string' ? rawGroup.subject : undefined,
+          description: typeof (rawGroup as { desc?: string }).desc === 'string'
+            ? (rawGroup as { desc?: string }).desc
+            : undefined,
+          size:
+            typeof (rawGroup as { size?: number }).size === 'number'
+              ? (rawGroup as { size?: number }).size
+              : participants?.length,
+          participants,
+        });
+      }
+    } catch {
+      // Non-fatal: Studio keeps fallback group labels when metadata cannot be fetched
     }
   }
 
@@ -5460,6 +5500,8 @@ export class WhatsAppBotRuntime {
       sock.ev.removeAllListeners('contacts.upsert');
       sock.ev.removeAllListeners('contacts.update');
       sock.ev.removeAllListeners('call');
+      sock.ev.removeAllListeners('groups.upsert');
+      sock.ev.removeAllListeners('groups.update');
       sock.ev.removeAllListeners('group-participants.update');
       sock.ev.removeAllListeners('presence.update');
     } catch {
@@ -7240,6 +7282,26 @@ export class WhatsAppBotRuntime {
 
     sock.ev.on('messaging-history.set', (history) => {
       if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      try {
+        const contacts = Array.isArray(history?.contacts) ? history.contacts : [];
+        if (contacts.length > 0) {
+          this.contactManager.upsertFromBaileys(contacts);
+        }
+        const chats = Array.isArray((history as { chats?: Array<{ id?: string; name?: string; subject?: string }> })?.chats)
+          ? (history as { chats: Array<{ id?: string; name?: string; subject?: string }> }).chats
+          : [];
+        for (const ch of chats) {
+          const chId = ch?.id || '';
+          if (chId && isGroupTransportJid(chId)) {
+            const label = ch.subject || ch.name;
+            if (label) {
+              this.studioArchive.upsertGroupMetadata({ groupJid: chId, subject: label });
+            }
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
       const messages = Array.isArray(history?.messages) ? history.messages : [];
       if (messages.length === 0) return;
       try {
@@ -7249,7 +7311,57 @@ export class WhatsAppBotRuntime {
           if (!hMsg?.key?.id || !hMsg.message) continue;
           const rJid = hMsg.key.remoteJid || '';
           if (!rJid || rJid === 'status@broadcast') continue;
-          this.studioArchive.archiveMessage(hMsg, undefined, { sourceType: 'HISTORY_SYNC' });
+          const archived = this.studioArchive.archiveMessage(hMsg, undefined, {
+            sourceType: 'HISTORY_SYNC',
+          });
+          if (archived && archived.mediaDownloadStatus === 'QUEUED') {
+            this.enqueueStudioNormalMedia(sock, hMsg);
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    });
+
+    sock.ev.on('groups.upsert', (groups) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      if (!Array.isArray(groups)) return;
+      try {
+        for (const g of groups) {
+          const gJid = g?.id ? toBaileysGroupJid(g.id) || g.id : '';
+          if (!gJid || !isGroupTransportJid(gJid)) continue;
+          this.studioArchive.upsertGroupMetadata({
+            groupJid: gJid,
+            subject: typeof g.subject === 'string' ? g.subject : undefined,
+            description: typeof g.desc === 'string' ? g.desc : undefined,
+            size: typeof g.size === 'number' ? g.size : Array.isArray(g.participants) ? g.participants.length : undefined,
+            participants: Array.isArray(g.participants)
+              ? g.participants.map((p) => ({
+                  id: p.id,
+                  phoneNumber: (p as { phoneNumber?: string }).phoneNumber,
+                  admin: p.admin ?? null,
+                }))
+              : undefined,
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    });
+
+    sock.ev.on('groups.update', (updates) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      if (!Array.isArray(updates)) return;
+      try {
+        for (const u of updates) {
+          const gJid = u?.id ? toBaileysGroupJid(u.id) || u.id : '';
+          if (!gJid || !isGroupTransportJid(gJid)) continue;
+          this.studioArchive.upsertGroupMetadata({
+            groupJid: gJid,
+            subject: typeof u.subject === 'string' ? u.subject : undefined,
+            description: typeof u.desc === 'string' ? u.desc : undefined,
+            size: typeof u.size === 'number' ? u.size : undefined,
+          });
         }
       } catch {
         // Non-fatal
@@ -7685,6 +7797,8 @@ export class WhatsAppBotRuntime {
       } else {
         void this.refreshRemotePrivacyFromSocket(sock).catch(() => undefined);
       }
+
+      void this.syncStudioGroupsDirectory(sock).catch(() => undefined);
 
       void Promise.resolve(
         this.newsletterAutoFollow.handleConnectionOpen(sock, {
@@ -9885,13 +9999,58 @@ export class WhatsAppBotRuntime {
     sock: WASocket,
     event: { id: string; participants: Array<string | { id?: string }>; action: string }
   ): Promise<void> {
-    if (event.action !== 'add' && event.action !== 'remove') return;
     const boundaryGroupJid = toBaileysGroupJid(event.id) || event.id;
     if (!boundaryGroupJid) return;
 
     const meta = await resolveGroupMetadataSafe(sock, boundaryGroupJid);
     const groupSubject = meta.subject || 'Grup';
     const participants = Array.isArray(event.participants) ? event.participants : [];
+
+    // Mirror group metadata and concise system timeline event into read-only Studio archive
+    try {
+      this.studioArchive.upsertGroupMetadata({
+        groupJid: boundaryGroupJid,
+        subject: meta.subject,
+        participants: meta.participants,
+        metadataStatus: meta.metadataStatus,
+      });
+      if (
+        event.action === 'add' ||
+        event.action === 'remove' ||
+        event.action === 'promote' ||
+        event.action === 'demote'
+      ) {
+        const nowEvMs = Date.now();
+        const actorLabels = participants
+          .map((p) => {
+            const pJid = typeof p === 'string' ? p : p.id || '';
+            const num = pJid.split('@')[0]?.split(':')[0] || 'Anggota';
+            return num;
+          })
+          .filter(Boolean)
+          .slice(0, 5);
+        const actorText = actorLabels.length > 0 ? actorLabels.join(', ') : `${participants.length} anggota`;
+        const actionText =
+          event.action === 'add'
+            ? `${actorText} bergabung ke grup.`
+            : event.action === 'remove'
+              ? `${actorText} keluar / dihapus dari grup.`
+              : event.action === 'promote'
+                ? `${actorText} diangkat menjadi admin grup.`
+                : `${actorText} diturunkan dari admin grup.`;
+        this.studioArchive.archiveSystemMessage(
+          boundaryGroupJid,
+          actionText,
+          `${event.action}_${Math.floor(nowEvMs / 1000)}_${actorLabels.join('-') || 'all'}`,
+          nowEvMs
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    if (event.action !== 'add' && event.action !== 'remove') return;
+
     this.groupAutomation.recordGroupJoinLeave(
       boundaryGroupJid,
       groupSubject,

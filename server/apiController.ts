@@ -4470,6 +4470,13 @@ export function createBotApiRouter(
         beforeRaw !== undefined && beforeRaw !== '' && Number.isFinite(Number(beforeRaw))
           ? Number(beforeRaw)
           : undefined;
+      const beforeArchivedRaw = req.query.beforeArchivedAtMs;
+      const beforeArchivedAtMs =
+        beforeArchivedRaw !== undefined &&
+        beforeArchivedRaw !== '' &&
+        Number.isFinite(Number(beforeArchivedRaw))
+          ? Number(beforeArchivedRaw)
+          : undefined;
       const beforeMessageId =
         typeof req.query.beforeMessageId === 'string' && req.query.beforeMessageId.trim()
           ? req.query.beforeMessageId.trim()
@@ -4478,6 +4485,7 @@ export function createBotApiRouter(
         resolveRuntime(req).getStudioMessages(chatId, {
           limit: Number.isFinite(limit) ? limit : 80,
           beforeTimestampMs,
+          beforeArchivedAtMs,
           beforeMessageId,
         })
       );

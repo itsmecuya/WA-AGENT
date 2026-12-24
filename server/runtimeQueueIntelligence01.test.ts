@@ -282,7 +282,7 @@ test('QI-6: Task timeout + AbortSignal cancellation reject cleanly, free slot, a
 
     const timedOutPromise = q.enqueue(
       async ({ signal }) => {
-        await withTempWorkspace('qi6-job-', async (ws) => {
+        await withTempWorkspace({ feature: 'qi6-job-', tempRoot: tmpBase }, async (ws) => {
           protectedDirDuringRun = ws.path;
           const markerFile = path.join(ws.path, 'active.bin');
           fs.writeFileSync(markerFile, 'in-use');

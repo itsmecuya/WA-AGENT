@@ -76,6 +76,7 @@ export type RvoDiagnosticStatus =
   | 'MESSAGE_NOT_FOUND'
   | 'CACHE_MISS'
   | 'PAYLOAD_INCOMPLETE'
+  | 'RESTART_NO_MEDIA_PAYLOAD'
   | 'MEDIA_UNAVAILABLE'
   | 'DOWNLOAD_FAILED'
   | 'UNSUPPORTED_MEDIA'
@@ -116,6 +117,9 @@ export function deriveRvoDiagnosticStatus(result: RvoExecutionResult): RvoDiagno
     case 'INCOMPLETE_PAYLOAD':
       return 'PAYLOAD_INCOMPLETE';
     case 'NOT_FOUND':
+      if (result.cacheMissReason === 'RESTART_NO_MEDIA_PAYLOAD') {
+        return 'RESTART_NO_MEDIA_PAYLOAD';
+      }
       return result.cacheMissReason === 'NOT_IN_CACHE' || result.cacheMissReason === 'EXPIRED'
         ? 'CACHE_MISS'
         : 'MEDIA_UNAVAILABLE';
@@ -653,7 +657,15 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
       ? unwrapViewOnceMessage(cachedEntry.rawMessage.message)
       : null;
 
-    if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
+    const isRestartPersistedMediaStub = Boolean(
+      cachedEntry &&
+        (!cachedEntry.rawMessage?.message ||
+          (cachedEntry.summary?.mediaKind && (!cachedInfo || (!cachedInfo.kind && !cachedInfo.hasMediaPayload))))
+    );
+
+    if (isRestartPersistedMediaStub) {
+      cacheMissReason = 'RESTART_NO_MEDIA_PAYLOAD';
+    } else if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
       cacheMissReason = 'NO_MEDIA_PAYLOAD';
     } else if (cachedEntry && cachedInfo && !cachedInfo.unwrapped && !cachedInfo.kind) {
       cacheMissReason = 'RESTART_NO_MEDIA_PAYLOAD';
@@ -737,7 +749,7 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
     let targetMsg: WAMessage | null = null;
     let info: RvoUnwrapResult | null = null;
 
-    if (cachedEntry && cachedInfo && cachedInfo.unwrapped) {
+    if (cachedEntry && cachedInfo && cachedInfo.unwrapped && !isRestartPersistedMediaStub) {
       if (cachedInfo.hasMediaPayload || !quotedInfo?.hasMediaPayload) {
         resolvedFrom = 'MESSAGE_CACHE';
         targetMsg = cachedEntry.rawMessage;
@@ -806,7 +818,7 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
       logger.push(
         'WARN',
         'VIEW_ONCE',
-        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}).`
+        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}, quotedHasMedia=${String(Boolean(quotedInfo?.hasMediaPayload))}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.incomplete, msg, rememberSentId, patchStats);
       return {
