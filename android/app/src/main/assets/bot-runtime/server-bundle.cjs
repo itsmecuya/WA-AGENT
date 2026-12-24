@@ -275022,6 +275022,9 @@ function deriveRvoDiagnosticStatus(result) {
     case "INCOMPLETE_PAYLOAD":
       return "PAYLOAD_INCOMPLETE";
     case "NOT_FOUND":
+      if (result.cacheMissReason === "RESTART_NO_MEDIA_PAYLOAD") {
+        return "RESTART_NO_MEDIA_PAYLOAD";
+      }
       return result.cacheMissReason === "NOT_IN_CACHE" || result.cacheMissReason === "EXPIRED" ? "CACHE_MISS" : "MEDIA_UNAVAILABLE";
     case "NOT_VIEW_ONCE":
     case "UNSUPPORTED_MEDIA":
@@ -275404,7 +275407,12 @@ async function executeRvoCommandCore(deps) {
     }
     const quotedInfo = quotedRef.quotedMessage ? unwrapViewOnceMessage(quotedRef.quotedMessage) : null;
     const cachedInfo = cachedEntry?.rawMessage?.message ? unwrapViewOnceMessage(cachedEntry.rawMessage.message) : null;
-    if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
+    const isRestartPersistedMediaStub = Boolean(
+      cachedEntry && (!cachedEntry.rawMessage?.message || cachedEntry.summary?.mediaKind && (!cachedInfo || !cachedInfo.kind && !cachedInfo.hasMediaPayload))
+    );
+    if (isRestartPersistedMediaStub) {
+      cacheMissReason = "RESTART_NO_MEDIA_PAYLOAD";
+    } else if (cachedEntry && cachedInfo && cachedInfo.kind && !cachedInfo.hasMediaPayload) {
       cacheMissReason = "NO_MEDIA_PAYLOAD";
     } else if (cachedEntry && cachedInfo && !cachedInfo.unwrapped && !cachedInfo.kind) {
       cacheMissReason = "RESTART_NO_MEDIA_PAYLOAD";
@@ -275479,7 +275487,7 @@ async function executeRvoCommandCore(deps) {
     let resolvedFrom = null;
     let targetMsg = null;
     let info = null;
-    if (cachedEntry && cachedInfo && cachedInfo.unwrapped) {
+    if (cachedEntry && cachedInfo && cachedInfo.unwrapped && !isRestartPersistedMediaStub) {
       if (cachedInfo.hasMediaPayload || !quotedInfo?.hasMediaPayload) {
         resolvedFrom = "MESSAGE_CACHE";
         targetMsg = cachedEntry.rawMessage;
@@ -275542,7 +275550,7 @@ async function executeRvoCommandCore(deps) {
       logger.push(
         "WARN",
         "VIEW_ONCE",
-        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}).`
+        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}, cacheReason=${cacheMissReason}, quotedHasMedia=${String(Boolean(quotedInfo?.hasMediaPayload))}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.incomplete, msg, rememberSentId, patchStats);
       return {
@@ -343706,6 +343714,11 @@ var StudioArchiveStore = class {
             chatType: val.chatType === "GROUP" || isGroupTransportJid(chatId) ? "GROUP" : "PERSONAL",
             displayName: sanitizeDisplayName2(val.displayName, chatId.split("@")[0] || "Kontak"),
             identityLabel: String(val.identityLabel || "").slice(0, 64),
+            avatarUrl: typeof val.avatarUrl === "string" && /^https?:\/\//i.test(val.avatarUrl) ? val.avatarUrl.slice(0, 500) : void 0,
+            groupSize: typeof val.groupSize === "number" && Number.isFinite(val.groupSize) ? Math.max(0, Math.floor(val.groupSize)) : void 0,
+            groupDescription: typeof val.groupDescription === "string" && val.groupDescription.trim() ? val.groupDescription.trim().slice(0, 1e3) : void 0,
+            groupParticipants: Array.isArray(val.groupParticipants) ? val.groupParticipants.slice(0, 200) : void 0,
+            groupMetadataStatus: val.groupMetadataStatus === "RESOLVED" || val.groupMetadataStatus === "MISSING_METADATA" || val.groupMetadataStatus === "UNAVAILABLE" ? val.groupMetadataStatus : void 0,
             archived: val.archived === true,
             archivedAtMs: typeof val.archivedAtMs === "number" ? val.archivedAtMs : void 0,
             updatedAtMs: typeof val.updatedAtMs === "number" ? val.updatedAtMs : Date.now()
@@ -344075,12 +344088,12 @@ var StudioArchiveStore = class {
   resolveContactDisplayName(chatId, pushName) {
     const cfg = this.configManager.get();
     if (isGroupTransportJid(chatId)) {
-      const subject = this.callbacks.getGroupSubject?.(chatId);
+      const existingConv = this.conversations.get(chatId);
+      const callbackSubject = this.callbacks.getGroupSubject?.(chatId);
+      const fallback = `Grup ${chatId.split("@")[0]?.slice(-6) || ""}`.trim();
+      const persistedSubject = existingConv?.displayName && existingConv.displayName !== fallback ? existingConv.displayName : void 0;
       return {
-        displayName: sanitizeDisplayName2(
-          subject,
-          `Grup ${chatId.split("@")[0]?.slice(-6) || ""}`.trim()
-        ),
+        displayName: sanitizeDisplayName2(callbackSubject || persistedSubject, fallback),
         identityLabel: chatId
       };
     }
@@ -344093,6 +344106,133 @@ var StudioArchiveStore = class {
     const identityLabel = digits ? `+${maskPhoneNumber(digits, cfg.sensorNomor)}` : "Kontak WhatsApp";
     const displayName = sanitizeDisplayName2(contact?.name, cleanPush || identityLabel);
     return { displayName, identityLabel };
+  }
+  resolveParticipantDisplay(participantJid, pushName) {
+    const cleanPush = sanitizeDisplayName2(pushName, "");
+    if (cleanPush) return cleanPush;
+    const raw = String(participantJid ?? "").trim();
+    if (!raw) return "Anggota";
+    const norm = sanitizeStudioChatId(raw);
+    const contact = this.contactManager.getAll().find((c2) => {
+      const cNorm = sanitizeStudioChatId(c2.jid);
+      return cNorm && cNorm === norm;
+    });
+    const contactName = sanitizeDisplayName2(contact?.name, "");
+    if (contactName) return contactName;
+    if (isPhoneNumberJid(norm)) {
+      const digits = norm.split("@")[0] || "";
+      if (digits) return `+${maskPhoneNumber(digits, this.configManager.get().sensorNomor)}`;
+    }
+    return "Anggota";
+  }
+  /** Returns the known group subject stored in Studio (if resolved). */
+  getGroupSubject(groupJidRaw) {
+    const chatId = sanitizeStudioChatId(groupJidRaw);
+    if (!chatId || !isGroupTransportJid(chatId)) return void 0;
+    const existing = this.conversations.get(chatId);
+    if (!existing) return void 0;
+    const fallback = `Grup ${chatId.split("@")[0]?.slice(-6) || ""}`.trim();
+    return existing.displayName && existing.displayName !== fallback ? existing.displayName : void 0;
+  }
+  /**
+   * Upserts sanitized group metadata (subject, description, size, participants)
+   * without overwriting archived messages or forcing conversation creation if empty.
+   */
+  upsertGroupMetadata(input) {
+    const chatId = sanitizeStudioChatId(input.groupJid);
+    if (!chatId || !isGroupTransportJid(chatId)) return false;
+    const existing = this.conversations.get(chatId);
+    const fallback = `Grup ${chatId.split("@")[0]?.slice(-6) || ""}`.trim();
+    const subjectClean = sanitizeDisplayName2(input.subject, "");
+    const nextDisplayName = subjectClean || existing?.displayName || fallback;
+    const cfg = this.configManager.get();
+    const contacts = this.contactManager.getAll();
+    const mappedParticipants = Array.isArray(input.participants) ? input.participants.filter((p2) => p2 && typeof p2.id === "string" && p2.id.trim().length > 0).slice(0, 200).map((p2) => {
+      const jidRaw = p2.id.trim();
+      const phoneJid = p2.phoneNumber && isPhoneNumberJid(p2.phoneNumber) ? p2.phoneNumber : jidRaw;
+      const normPhone = sanitizeStudioChatId(phoneJid);
+      const digits = isPhoneNumberJid(normPhone) ? normPhone.split("@")[0] || "" : "";
+      const identityLabel = digits ? `+${maskPhoneNumber(digits, cfg.sensorNomor)}` : "Anggota";
+      const contactMatch = contacts.find((c2) => {
+        const cNorm = sanitizeStudioChatId(c2.jid);
+        return cNorm === sanitizeStudioChatId(jidRaw) || normPhone && cNorm === normPhone;
+      });
+      const role = p2.admin === "superadmin" ? "OWNER" : p2.admin === "admin" ? "ADMIN" : "MEMBER";
+      return {
+        jid: sanitizeStudioChatId(jidRaw) || jidRaw,
+        displayName: sanitizeDisplayName2(p2.name || contactMatch?.name, identityLabel),
+        identityLabel,
+        role
+      };
+    }) : existing?.groupParticipants;
+    const nextSize = typeof input.size === "number" && Number.isFinite(input.size) && input.size >= 0 ? Math.floor(input.size) : mappedParticipants ? mappedParticipants.length : existing?.groupSize;
+    const nextDesc = typeof input.description === "string" ? input.description.trim().slice(0, 1e3) || void 0 : existing?.groupDescription;
+    const nextAvatar = typeof input.avatarUrl === "string" && /^https?:\/\//i.test(input.avatarUrl) ? input.avatarUrl.slice(0, 500) : existing?.avatarUrl;
+    const nextStatus = input.metadataStatus ?? (subjectClean || mappedParticipants && mappedParticipants.length > 0 ? "RESOLVED" : existing?.groupMetadataStatus ?? "MISSING_METADATA");
+    this.conversations.set(chatId, {
+      chatId,
+      chatType: "GROUP",
+      displayName: nextDisplayName,
+      identityLabel: chatId,
+      avatarUrl: nextAvatar,
+      groupSize: nextSize,
+      groupDescription: nextDesc,
+      groupParticipants: mappedParticipants,
+      groupMetadataStatus: nextStatus,
+      archived: existing?.archived ?? false,
+      archivedAtMs: existing?.archivedAtMs,
+      updatedAtMs: existing?.updatedAtMs ?? Date.now()
+    });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return true;
+  }
+  /**
+   * Archives a deduplicated system/group timeline event (e.g., member join/leave/promote/demote).
+   * Strictly local read-only record; never sends anything to WhatsApp.
+   */
+  archiveSystemMessage(chatIdRaw, text, eventIdRaw, timestampMs = Date.now()) {
+    const chatId = sanitizeStudioChatId(chatIdRaw);
+    const cleanText = String(text ?? "").trim().slice(0, 400);
+    const eventId = String(eventIdRaw ?? "").trim().slice(0, 140);
+    if (!chatId || !cleanText || !eventId) return null;
+    const messageId = `sys_${eventId}`;
+    const recordId = makeStudioMessageRecordId(chatId, messageId);
+    const existing = this.messagesById.get(recordId);
+    if (existing) return this.hydrateRecord(existing);
+    const isGroup = isGroupTransportJid(chatId);
+    const { displayName, identityLabel } = this.resolveContactDisplayName(chatId);
+    const record = {
+      id: recordId,
+      chatId,
+      messageId,
+      senderId: "system",
+      senderName: "Sistem",
+      timestampMs: Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : Date.now(),
+      direction: "INCOMING",
+      messageKind: "TEXT",
+      textContent: cleanText,
+      mediaAvailability: "NONE",
+      isSystem: true,
+      sourceMeta: { sourceType: "LIVE", contentType: "groupSystemEvent" },
+      openedInStudio: true,
+      openedInStudioAtMs: Date.now(),
+      archivedAtMs: Date.now()
+    };
+    this.messagesById.set(recordId, record);
+    const existingConv = this.conversations.get(chatId);
+    this.conversations.set(chatId, {
+      ...existingConv,
+      chatId,
+      chatType: isGroup ? "GROUP" : "PERSONAL",
+      displayName: existingConv?.displayName || displayName,
+      identityLabel: existingConv?.identityLabel || identityLabel,
+      archived: existingConv?.archived ?? false,
+      updatedAtMs: Math.max(existingConv?.updatedAtMs ?? 0, record.timestampMs)
+    });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return this.hydrateRecord(record);
   }
   /**
    * Retention evaluation NEVER deletes message records or media files automatically.
@@ -344131,7 +344271,8 @@ var StudioArchiveStore = class {
     const captionRaw = unwrapped?.imageMessage?.caption ?? unwrapped?.videoMessage?.caption ?? unwrapped?.ptvMessage?.caption ?? unwrapped?.documentMessage?.caption ?? void 0;
     const caption = typeof captionRaw === "string" && captionRaw.length > 0 ? captionRaw : void 0;
     const quoted = extractQuotedRef(msg.message);
-    const participantJid = msg.key.participantAlt || msg.key.participant || void 0;
+    const topLevelParticipant = msg.participant;
+    const participantJid = msg.key.participantAlt || msg.key.participant || (typeof topLevelParticipant === "string" && topLevelParticipant.trim() ? topLevelParticipant.trim() : void 0) || void 0;
     const cleanPushName = sanitizeDisplayName2(msg.pushName, "") || void 0;
     const existing = this.messagesById.get(recordId);
     if (existing) {
@@ -344196,7 +344337,7 @@ var StudioArchiveStore = class {
       chatId,
       msg.key.fromMe ? void 0 : msg.pushName
     );
-    const senderName = msg.key.fromMe ? "Anda" : sanitizeDisplayName2(msg.pushName, isGroup ? "Anggota" : displayName);
+    const senderName = msg.key.fromMe ? "Anda" : isGroup ? this.resolveParticipantDisplay(participantJid, msg.pushName ?? void 0) : sanitizeDisplayName2(msg.pushName, displayName);
     const textContent = isStudioMediaKind(kind) ? "" : summary.text || "";
     const linkedMedia = this.callbacks.getCapturedMediaById?.(messageId) ?? null;
     const isMedia = isStudioMediaKind(kind);
@@ -344284,6 +344425,7 @@ var StudioArchiveStore = class {
     }
     const existingConv = this.conversations.get(chatId);
     this.conversations.set(chatId, {
+      ...existingConv,
       chatId,
       chatType: isGroup ? "GROUP" : "PERSONAL",
       displayName: existingConv?.displayName && !isGroup && msg.key.fromMe ? existingConv.displayName : displayName,
@@ -344933,29 +345075,52 @@ var StudioArchiveStore = class {
       cleanupPreview: this.getStorageCleanupPreview()
     };
   }
-  buildConversationSummary(chatId) {
+  buildConversationSummary(chatId, options) {
     const meta = this.conversations.get(chatId);
     if (!meta) return null;
     const msgs = [];
+    let archivedMediaCount = 0;
     for (const rec of this.messagesById.values()) {
-      if (rec.chatId === chatId) msgs.push(this.hydrateRecord(rec));
+      if (rec.chatId !== chatId) continue;
+      const hydrated = this.hydrateRecord(rec);
+      msgs.push(hydrated);
+      if (isStudioMediaKind(hydrated.messageKind) && hydrated.mediaAvailability === "AVAILABLE") {
+        archivedMediaCount += 1;
+      }
     }
     if (msgs.length === 0) return null;
-    msgs.sort((a2, b) => b.timestampMs - a2.timestampMs || b.messageId.localeCompare(a2.messageId));
+    msgs.sort((a2, b) => {
+      if (b.timestampMs !== a2.timestampMs) return b.timestampMs - a2.timestampMs;
+      const bArchived = typeof b.archivedAtMs === "number" && Number.isFinite(b.archivedAtMs) ? b.archivedAtMs : 0;
+      const aArchived = typeof a2.archivedAtMs === "number" && Number.isFinite(a2.archivedAtMs) ? a2.archivedAtMs : 0;
+      if (bArchived !== aArchived) return bArchived - aArchived;
+      const byMsgId = b.messageId.localeCompare(a2.messageId);
+      if (byMsgId !== 0) return byMsgId;
+      return String(b.id ?? "").localeCompare(String(a2.id ?? ""));
+    });
     const latest = msgs[0];
-    const unopenedCount = msgs.filter((m3) => m3.direction === "INCOMING" && !m3.openedInStudio).length;
+    const unopenedCount = msgs.filter(
+      (m3) => !m3.isSystem && m3.direction === "INCOMING" && !m3.openedInStudio
+    ).length;
     return {
       chatId: meta.chatId,
       chatType: meta.chatType,
       displayName: meta.displayName,
       identityLabel: meta.identityLabel,
+      avatarUrl: meta.avatarUrl,
       lastMessageId: latest.messageId,
       lastMessagePreview: formatPreviewText(latest),
       lastMessageKind: latest.messageKind,
       lastMessageAtMs: latest.timestampMs,
       lastMediaAvailability: latest.mediaAvailability,
+      lastMessageDirection: latest.direction,
       unopenedCount,
       messageCount: msgs.length,
+      archivedMediaCount,
+      groupSize: meta.chatType === "GROUP" ? meta.groupSize : void 0,
+      groupDescription: meta.chatType === "GROUP" ? meta.groupDescription : void 0,
+      groupMetadataStatus: meta.chatType === "GROUP" ? meta.groupMetadataStatus : void 0,
+      groupParticipants: meta.chatType === "GROUP" && options?.includeParticipants ? meta.groupParticipants : void 0,
       archived: meta.archived,
       archivedAtMs: meta.archivedAtMs
     };
@@ -345019,9 +345184,9 @@ var StudioArchiveStore = class {
           break;
       }
       if (query) {
-        const hay = `${conv.displayName} ${conv.identityLabel} ${conv.lastMessagePreview}`.toLowerCase();
+        const hay = `${conv.displayName} ${conv.identityLabel} ${conv.chatId} ${conv.groupDescription || ""} ${conv.lastMessagePreview}`.toLowerCase();
         const msgMatch = chatMsgs.some(
-          (m3) => `${m3.textContent} ${m3.caption || ""} ${m3.mediaFileName || ""}`.toLowerCase().includes(query)
+          (m3) => `${m3.textContent} ${m3.caption || ""} ${m3.mediaFileName || ""} ${m3.senderName || ""} ${m3.participantJid || ""} ${m3.senderId || ""}`.toLowerCase().includes(query)
         );
         if (!hay.includes(query) && !msgMatch) return false;
       }
@@ -345046,12 +345211,20 @@ var StudioArchiveStore = class {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     const limit = Math.max(1, Math.min(200, Math.floor(Number(options?.limit) || 80)));
     const beforeTs = options?.beforeTimestampMs;
+    const beforeArchivedRaw = options?.beforeArchivedAtMs;
+    const hasBeforeArchived = typeof beforeArchivedRaw === "number" && Number.isFinite(beforeArchivedRaw);
+    const beforeArchived = hasBeforeArchived ? beforeArchivedRaw : void 0;
     const beforeMsgId = typeof options?.beforeMessageId === "string" && options.beforeMessageId.trim().length > 0 ? options.beforeMessageId.trim() : void 0;
     const all = [];
     for (const rec of this.messagesById.values()) {
       if (rec.chatId !== chatId) continue;
       if (typeof beforeTs === "number" && Number.isFinite(beforeTs)) {
-        if (beforeMsgId) {
+        if (beforeMsgId && hasBeforeArchived && beforeArchived !== void 0) {
+          const recArchived = typeof rec.archivedAtMs === "number" && Number.isFinite(rec.archivedAtMs) ? rec.archivedAtMs : 0;
+          if (rec.timestampMs > beforeTs || rec.timestampMs === beforeTs && recArchived > beforeArchived || rec.timestampMs === beforeTs && recArchived === beforeArchived && rec.messageId.localeCompare(beforeMsgId) >= 0) {
+            continue;
+          }
+        } else if (beforeMsgId) {
           if (rec.timestampMs > beforeTs || rec.timestampMs === beforeTs && rec.messageId.localeCompare(beforeMsgId) >= 0) {
             continue;
           }
@@ -345061,17 +345234,26 @@ var StudioArchiveStore = class {
       }
       all.push(this.hydrateRecord(rec));
     }
-    all.sort((a2, b) => a2.timestampMs - b.timestampMs || a2.messageId.localeCompare(b.messageId));
+    all.sort((a2, b) => {
+      if (a2.timestampMs !== b.timestampMs) return a2.timestampMs - b.timestampMs;
+      const aArchived = typeof a2.archivedAtMs === "number" && Number.isFinite(a2.archivedAtMs) ? a2.archivedAtMs : 0;
+      const bArchived = typeof b.archivedAtMs === "number" && Number.isFinite(b.archivedAtMs) ? b.archivedAtMs : 0;
+      if (aArchived !== bArchived) return aArchived - bArchived;
+      const byMsgId = a2.messageId.localeCompare(b.messageId);
+      if (byMsgId !== 0) return byMsgId;
+      return String(a2.id ?? "").localeCompare(String(b.id ?? ""));
+    });
     const hasMore = all.length > limit;
     const sliced = hasMore ? all.slice(all.length - limit) : all;
     const nextCursor = hasMore && sliced.length > 0 ? {
       beforeTimestampMs: sliced[0].timestampMs,
+      beforeArchivedAtMs: sliced[0].archivedAtMs,
       beforeMessageId: sliced[0].messageId
     } : null;
     return {
       botId: this.callbacks.botId,
       chatId,
-      conversation: this.buildConversationSummary(chatId),
+      conversation: this.buildConversationSummary(chatId, { includeParticipants: true }),
       messages: sliced,
       hasMore,
       nextCursor,
@@ -346496,6 +346678,7 @@ var WhatsAppBotRuntime = class {
         botId: this.botId,
         getCapturedMediaById: (id) => this.storyHandler.getCapturedMediaById(id),
         getAutoReadChatEnabled: () => this.groupAutomation.isFeatureEnabled("auto.read"),
+        getGroupSubject: (groupJid) => this.studioArchive.getGroupSubject(groupJid),
         fullHistorySyncEnabled: false
       }
     );
@@ -347794,6 +347977,29 @@ var WhatsAppBotRuntime = class {
     if (!msg?.key?.id || !msg.message || hasViewOnceContainerOrFlag(msg.message)) return;
     try {
       this.studioArchive.enqueueMediaArchive(msg, this.createStudioMediaDownloader(sock));
+    } catch {
+    }
+  }
+  async syncStudioGroupsDirectory(sock) {
+    if (!sock?.user || typeof sock.groupFetchAllParticipating !== "function") return;
+    try {
+      const participating = await sock.groupFetchAllParticipating();
+      for (const [mapKey, rawGroup] of Object.entries(participating ?? {})) {
+        const gJid = toBaileysGroupJid(rawGroup?.id || mapKey) || rawGroup?.id || mapKey;
+        if (!gJid || !isGroupTransportJid(gJid)) continue;
+        const participants = Array.isArray(rawGroup?.participants) ? rawGroup.participants.filter((p2) => p2 && typeof p2.id === "string" && p2.id.trim()).map((p2) => ({
+          id: p2.id,
+          phoneNumber: p2.phoneNumber,
+          admin: p2.admin ?? null
+        })) : void 0;
+        this.studioArchive.upsertGroupMetadata({
+          groupJid: gJid,
+          subject: typeof rawGroup?.subject === "string" ? rawGroup.subject : void 0,
+          description: typeof rawGroup.desc === "string" ? rawGroup.desc : void 0,
+          size: typeof rawGroup.size === "number" ? rawGroup.size : participants?.length,
+          participants
+        });
+      }
     } catch {
     }
   }
@@ -349679,6 +349885,8 @@ Buat JSON workflow dengan name, description, summary, trigger, conditionLogic (A
       sock.ev.removeAllListeners("contacts.upsert");
       sock.ev.removeAllListeners("contacts.update");
       sock.ev.removeAllListeners("call");
+      sock.ev.removeAllListeners("groups.upsert");
+      sock.ev.removeAllListeners("groups.update");
       sock.ev.removeAllListeners("group-participants.update");
       sock.ev.removeAllListeners("presence.update");
     } catch {
@@ -351168,6 +351376,23 @@ Buat JSON workflow dengan name, description, summary, trigger, conditionLogic (A
     });
     sock.ev.on("messaging-history.set", (history) => {
       if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      try {
+        const contacts = Array.isArray(history?.contacts) ? history.contacts : [];
+        if (contacts.length > 0) {
+          this.contactManager.upsertFromBaileys(contacts);
+        }
+        const chats = Array.isArray(history?.chats) ? history.chats : [];
+        for (const ch of chats) {
+          const chId = ch?.id || "";
+          if (chId && isGroupTransportJid(chId)) {
+            const label = ch.subject || ch.name;
+            if (label) {
+              this.studioArchive.upsertGroupMetadata({ groupJid: chId, subject: label });
+            }
+          }
+        }
+      } catch {
+      }
       const messages = Array.isArray(history?.messages) ? history.messages : [];
       if (messages.length === 0) return;
       try {
@@ -351176,7 +351401,51 @@ Buat JSON workflow dengan name, description, summary, trigger, conditionLogic (A
           if (!hMsg?.key?.id || !hMsg.message) continue;
           const rJid = hMsg.key.remoteJid || "";
           if (!rJid || rJid === "status@broadcast") continue;
-          this.studioArchive.archiveMessage(hMsg, void 0, { sourceType: "HISTORY_SYNC" });
+          const archived = this.studioArchive.archiveMessage(hMsg, void 0, {
+            sourceType: "HISTORY_SYNC"
+          });
+          if (archived && archived.mediaDownloadStatus === "QUEUED") {
+            this.enqueueStudioNormalMedia(sock, hMsg);
+          }
+        }
+      } catch {
+      }
+    });
+    sock.ev.on("groups.upsert", (groups) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      if (!Array.isArray(groups)) return;
+      try {
+        for (const g of groups) {
+          const gJid = g?.id ? toBaileysGroupJid(g.id) || g.id : "";
+          if (!gJid || !isGroupTransportJid(gJid)) continue;
+          this.studioArchive.upsertGroupMetadata({
+            groupJid: gJid,
+            subject: typeof g.subject === "string" ? g.subject : void 0,
+            description: typeof g.desc === "string" ? g.desc : void 0,
+            size: typeof g.size === "number" ? g.size : Array.isArray(g.participants) ? g.participants.length : void 0,
+            participants: Array.isArray(g.participants) ? g.participants.map((p2) => ({
+              id: p2.id,
+              phoneNumber: p2.phoneNumber,
+              admin: p2.admin ?? null
+            })) : void 0
+          });
+        }
+      } catch {
+      }
+    });
+    sock.ev.on("groups.update", (updates) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      if (!Array.isArray(updates)) return;
+      try {
+        for (const u2 of updates) {
+          const gJid = u2?.id ? toBaileysGroupJid(u2.id) || u2.id : "";
+          if (!gJid || !isGroupTransportJid(gJid)) continue;
+          this.studioArchive.upsertGroupMetadata({
+            groupJid: gJid,
+            subject: typeof u2.subject === "string" ? u2.subject : void 0,
+            description: typeof u2.desc === "string" ? u2.desc : void 0,
+            size: typeof u2.size === "number" ? u2.size : void 0
+          });
         }
       } catch {
       }
@@ -351533,6 +351802,7 @@ Buat JSON workflow dengan name, description, summary, trigger, conditionLogic (A
       } else {
         void this.refreshRemotePrivacyFromSocket(sock).catch(() => void 0);
       }
+      void this.syncStudioGroupsDirectory(sock).catch(() => void 0);
       void Promise.resolve(
         this.newsletterAutoFollow.handleConnectionOpen(sock, {
           isSocketActive: isStillOpen,
@@ -353419,12 +353689,37 @@ Total: *${latest.confirmations.length}* orang`
     }
   }
   async handleGroupParticipantsEvent(sock, event) {
-    if (event.action !== "add" && event.action !== "remove") return;
     const boundaryGroupJid = toBaileysGroupJid(event.id) || event.id;
     if (!boundaryGroupJid) return;
     const meta = await resolveGroupMetadataSafe(sock, boundaryGroupJid);
     const groupSubject = meta.subject || "Grup";
     const participants = Array.isArray(event.participants) ? event.participants : [];
+    try {
+      this.studioArchive.upsertGroupMetadata({
+        groupJid: boundaryGroupJid,
+        subject: meta.subject,
+        participants: meta.participants,
+        metadataStatus: meta.metadataStatus
+      });
+      if (event.action === "add" || event.action === "remove" || event.action === "promote" || event.action === "demote") {
+        const nowEvMs = Date.now();
+        const actorLabels = participants.map((p2) => {
+          const pJid = typeof p2 === "string" ? p2 : p2.id || "";
+          const num = pJid.split("@")[0]?.split(":")[0] || "Anggota";
+          return num;
+        }).filter(Boolean).slice(0, 5);
+        const actorText = actorLabels.length > 0 ? actorLabels.join(", ") : `${participants.length} anggota`;
+        const actionText = event.action === "add" ? `${actorText} bergabung ke grup.` : event.action === "remove" ? `${actorText} keluar / dihapus dari grup.` : event.action === "promote" ? `${actorText} diangkat menjadi admin grup.` : `${actorText} diturunkan dari admin grup.`;
+        this.studioArchive.archiveSystemMessage(
+          boundaryGroupJid,
+          actionText,
+          `${event.action}_${Math.floor(nowEvMs / 1e3)}_${actorLabels.join("-") || "all"}`,
+          nowEvMs
+        );
+      }
+    } catch {
+    }
+    if (event.action !== "add" && event.action !== "remove") return;
     this.groupAutomation.recordGroupJoinLeave(
       boundaryGroupJid,
       groupSubject,
@@ -360200,11 +360495,14 @@ function createBotApiRouter(runtimeOrManager, options) {
       const limit = Number(req.query.limit ?? 80);
       const beforeRaw = req.query.before;
       const beforeTimestampMs = beforeRaw !== void 0 && beforeRaw !== "" && Number.isFinite(Number(beforeRaw)) ? Number(beforeRaw) : void 0;
+      const beforeArchivedRaw = req.query.beforeArchivedAtMs;
+      const beforeArchivedAtMs = beforeArchivedRaw !== void 0 && beforeArchivedRaw !== "" && Number.isFinite(Number(beforeArchivedRaw)) ? Number(beforeArchivedRaw) : void 0;
       const beforeMessageId = typeof req.query.beforeMessageId === "string" && req.query.beforeMessageId.trim() ? req.query.beforeMessageId.trim() : void 0;
       res.json(
         resolveRuntime(req).getStudioMessages(chatId, {
           limit: Number.isFinite(limit) ? limit : 80,
           beforeTimestampMs,
+          beforeArchivedAtMs,
           beforeMessageId
         })
       );

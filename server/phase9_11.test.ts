@@ -71,7 +71,7 @@ test('Phase 9: prefixless start-of-message commands work across case variants & 
     for (const variant of ['menu', 'Menu', 'MENU', 'MeNu', '  menu dong', 'help', 'bantuan']) {
       const res = await handler.execute(variant, 'WHATSAPP', true);
       assert.equal(res.ok, true, `Expected "${variant}" to succeed`);
-      assert.equal(res.output.includes('CUYARA'), true, `Expected menu output for "${variant}"`);
+      assert.equal(res.output.includes('WA AGENT'), true, `Expected menu output for "${variant}"`);
       assert.equal(/[.#!/]menu/i.test(res.output), true, `Expected menu reference for "${variant}"`);
     }
 
@@ -79,7 +79,7 @@ test('Phase 9: prefixless start-of-message commands work across case variants & 
     for (const prefixed of ['#menu', '/menu', '.menu', '!menu', '/MENU', '#MeNu', '!HeLp']) {
       const res = await handler.execute(prefixed, 'WHATSAPP', true);
       assert.equal(res.ok, true, `Expected "${prefixed}" to succeed`);
-      assert.equal(res.output.includes('CUYARA'), true);
+      assert.equal(res.output.includes('WA AGENT'), true);
     }
 
     // Conversational sentences containing command words mid-sentence MUST NOT trigger

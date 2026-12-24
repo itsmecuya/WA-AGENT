@@ -565,7 +565,7 @@ test('Poll-4: Poll send failure falls back cleanly ONCE to numbered text, maps n
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(harness.sentMessages.length, 1, 'Poll failure fallback must send exactly ONE message');
     assert.equal(harness.sentMessages[0].payload.poll, undefined);
-    assert.match(String(harness.sentMessages[0].payload.text ?? ''), /CUYARA CORE/i);
+    assert.match(String(harness.sentMessages[0].payload.text ?? ''), /WA AGENT/i);
 
     const warnLogs = rt.getLogs().map((l) => `${l.severity}:${l.message}`).join('\n');
     assert.match(warnLogs, /Pengiriman polling gagal/i);

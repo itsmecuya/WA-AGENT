@@ -583,7 +583,7 @@ test('HTTP Integration & Static Safety Checks: all new API routes work, ConfirmA
   const navBlockMatch = appSrc.match(/NAV_ITEM_DEFINITIONS[\s\S]*?\];/);
   assert.ok(navBlockMatch, 'NAV_ITEM_DEFINITIONS must exist in src/App.tsx');
   const routeCount = (navBlockMatch![0].match(/\bid:\s*'/g) ?? []).length;
-  assert.equal(routeCount, 23, 'Primary navigation item count must remain 23');
+  assert.equal(routeCount, 21, 'Primary navigation item count must remain 21');
 
   for (const rel of [
     'server/groupIntelligenceEngine.ts',

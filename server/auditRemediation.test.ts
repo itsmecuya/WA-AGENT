@@ -255,8 +255,14 @@ test('GET /api/bot/logs returns newest entries first for empty, <limit, >limit, 
         const logger = (handle.runtime as unknown as { logger: StructuredBotLogger }).logger;
         // Wait deterministically for background ESM plugin startup logs before clearing
         await waitFor(
-          () => logger.getAll().some((l) => l.message.includes('example-greeter')),
-          2000
+          () => {
+            const logs = logger.getAll();
+            return (
+              logs.some((l) => l.message.includes('example-greeter')) &&
+              logs.some((l) => l.message.includes('store-vip-greeter'))
+            );
+          },
+          4000
         );
         // Clear & verify empty (DELETE /api/bot/logs logs a clear-audit entry; also test empty logger state)
         await fetch(`${base}/api/bot/logs`, { method: 'DELETE' });

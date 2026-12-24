@@ -720,7 +720,7 @@ test('CommandHandler enforces owner-only guard on remote WhatsApp #set/#priorita
 
     const statusRes = await handler.execute('#status', 'WHATSAPP', true);
     assert.equal(statusRes.ok, true);
-    assert.equal(statusRes.output.includes('CUYARA CORE'), true);
+    assert.equal(statusRes.output.includes('WA AGENT'), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

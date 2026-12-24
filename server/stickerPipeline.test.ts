@@ -104,19 +104,19 @@ test('Sticker pipeline (#s image, #s video, #brat, #bratvideo, #toimg) produces 
 
     const staticWebp = await mediaToWebpSticker(imgBuf, false);
     assert.equal(isValidRiffWebp(staticWebp), true);
-    assert.equal(extractWhatsAppStickerExif(staticWebp)?.['sticker-pack-id'], 'com.cuyara.core');
+    assert.equal(extractWhatsAppStickerExif(staticWebp)?.['sticker-pack-id'], 'wa.agent.cuya');
 
     const animWebp = await mediaToWebpSticker(vidBuf, true);
     assert.equal(isValidRiffWebp(animWebp), true);
-    assert.equal(extractWhatsAppStickerExif(animWebp)?.['sticker-pack-id'], 'com.cuyara.core');
+    assert.equal(extractWhatsAppStickerExif(animWebp)?.['sticker-pack-id'], 'wa.agent.cuya');
 
     const bratWebp = await generateBratSticker('cuyara android ok');
     assert.equal(isValidRiffWebp(bratWebp), true);
-    assert.equal(extractWhatsAppStickerExif(bratWebp)?.['sticker-pack-id'], 'com.cuyara.core');
+    assert.equal(extractWhatsAppStickerExif(bratWebp)?.['sticker-pack-id'], 'wa.agent.cuya');
 
     const bratVidWebp = await generateBratVideoSticker('halo cuyara');
     assert.equal(isValidRiffWebp(bratVidWebp), true);
-    assert.equal(extractWhatsAppStickerExif(bratVidWebp)?.['sticker-pack-id'], 'com.cuyara.core');
+    assert.equal(extractWhatsAppStickerExif(bratVidWebp)?.['sticker-pack-id'], 'wa.agent.cuya');
 
     const pngOut = await webpStickerToPng(staticWebp);
     assert.equal(pngOut.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
@@ -236,7 +236,7 @@ test('Android FFmpegKit simulation: sticker commands never pass -preset to libwe
     assert.equal(convertCalls, 1);
     assert.equal(
       extractWhatsAppStickerExif(stickerFromBitmapFallback)?.['sticker-pack-id'],
-      'com.cuyara.core'
+      'wa.agent.cuya'
     );
   } finally {
     g.__cuyaraAndroidHost = prevHost;

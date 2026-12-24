@@ -24,7 +24,7 @@ test('Task H: every NAV_ITEM_DEFINITIONS route in App.tsx renders a dedicated vi
   assert.ok(navMatch, 'NAV_ITEM_DEFINITIONS array should exist in App.tsx');
 
   const idMatches = [...navMatch[0].matchAll(/id:\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.equal(idMatches.length, 23, 'Should have all 23 navigation sections registered');
+  assert.equal(idMatches.length, 21, 'Should have all 21 navigation sections registered');
 
   for (const id of idMatches) {
     assert.ok(
@@ -175,12 +175,12 @@ test('Task I: MessageMonitor bounds dedup sets and groupSubjectCache under susta
 });
 
 test('Task I: Android lifecycle and frontend visibility-aware timers prevent background battery waste', () => {
-  const mainActivity = readProjectFile('android/app/src/main/java/com/cuyara/core/MainActivity.kt');
+  const mainActivity = readProjectFile('android/app/src/main/java/wa/agent/cuya/MainActivity.kt');
   assert.ok(mainActivity.includes('override fun onPause()'), 'MainActivity must implement onPause');
   assert.ok(mainActivity.includes('webView.onPause()'), 'MainActivity onPause must pause WebView');
   assert.ok(mainActivity.includes('webView.onResume()'), 'MainActivity onResume must resume WebView');
 
-  const fgs = readProjectFile('android/app/src/main/java/com/cuyara/core/service/BotForegroundService.kt');
+  const fgs = readProjectFile('android/app/src/main/java/wa/agent/cuya/service/BotForegroundService.kt');
   assert.ok(
     fgs.includes('if (!isForegroundActive || isManualStopFlagSet()) return'),
     'Battery telemetry loop must short-circuit when service stopped'
@@ -197,8 +197,13 @@ test('Task I: Android lifecycle and frontend visibility-aware timers prevent bac
   const pairingSrc = readProjectFile('src/components/PairingSessionView.tsx');
   assert.ok(pairingSrc.includes('visibilityState'), 'QR expiry ticker should pause while hidden');
 
-  const focusSrc = readProjectFile('src/components/student/StudentPlannerFocusPanel.tsx');
-  assert.ok(focusSrc.includes('1000') && focusSrc.includes('visibilitychange'), 'Focus timer UI tick should run at 1s and pause while hidden');
+  const dashSrc = readProjectFile('src/components/BotDashboardView.tsx');
+  assert.ok(
+    dashSrc.includes('1000') &&
+      dashSrc.includes('visibilitychange') &&
+      dashSrc.includes("document.visibilityState === 'hidden'"),
+    'Dashboard live uptime ticker should run at 1s and pause while hidden'
+  );
 
   const appSrc = readProjectFile('src/App.tsx');
   assert.ok(appSrc.includes('bridge.dispose()'), 'App unmount should dispose WebBackendBotBridge');

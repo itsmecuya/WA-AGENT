@@ -220,8 +220,8 @@ test('FIX-004 parser: case 6 external plugin commands (#halo/#HALO/#HaLo, #hitun
     assert.equal(host.hasRegisteredCommand('HaLo'), true);
     assert.equal(host.hasRegisteredCommand('#\u200bHALO'), true);
 
-    assert.equal(host.hasRegisteredCommand('hitung'), true);
-    assert.equal(host.hasRegisteredCommand('HiTuNg'), true);
+    assert.equal(host.hasRegisteredCommand('sapa'), true);
+    assert.equal(host.hasRegisteredCommand('SaPa'), true);
 
     const execMixed = await host.executeExternalCommand('HaLo', {
       argsText: 'IgnoredArg',
@@ -234,15 +234,16 @@ test('FIX-004 parser: case 6 external plugin commands (#halo/#HALO/#HaLo, #hitun
     assert.equal(execMixed.ok, true);
     assert.equal((execMixed.output ?? '').includes('Budi Santoso'), true);
 
-    const execCalc = await host.executeExternalCommand('HiTuNg', {
-      argsText: '25000 3',
+    const execGreet = await host.executeExternalCommand('SaPa', {
+      argsText: 'Rina',
       senderName: 'Owner',
       remoteJid: '628172300004@s.whatsapp.net',
       source: 'WHATSAPP',
       isOwner: true,
     });
-    assert.equal(execCalc.handled, true, 'Mixed-case plugin command #HiTuNg should be handled');
-    assert.equal(execCalc.ok, true);
+    assert.equal(execGreet.handled, true, 'Mixed-case plugin command #SaPa should be handled');
+    assert.equal(execGreet.ok, true);
+    assert.equal((execGreet.output ?? '').includes('Rina'), true);
 
     // Frontend v2Adapter alias resolution preserves tail casing & matches prefix case-insensitively
     const aliases = [
@@ -268,7 +269,7 @@ test('FIX-004 parser: case 6 external plugin commands (#halo/#HALO/#HaLo, #hitun
     const b2 = await bridge.executeBotCommand('#MENU');
     assert.equal(b1.ok, true);
     assert.equal(b2.ok, true);
-    assert.match(b1.output, /MENU CUYARA/i);
+    assert.match(b1.output, /MENU WA AGENT/i);
   } finally {
     await host.shutdown();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -103,16 +103,16 @@ test('Phase B (F-09): BridgeShimInjector is reconstructed cleanly with origin ga
     'src',
     'main',
     'java',
-    'com',
-    'cuyara',
-    'core',
+    'wa',
+    'agent',
+    'cuya',
     'webview',
     'BridgeShimInjector.kt'
   );
   assert.equal(fs.existsSync(shimPath), true, 'BridgeShimInjector.kt must exist');
 
   const shimSrc = fs.readFileSync(shimPath, 'utf8');
-  assert.match(shimSrc, /^package com\.cuyara\.core\.webview\b/m);
+  assert.match(shimSrc, /^package wa\.agent\.cuya\.webview\b/m);
   assert.match(shimSrc, /class BridgeShimInjector\(context:\s*Context\)/);
   assert.match(shimSrc, /fun registerDocumentStartIfEnabled\(webView:\s*WebView\)/);
   assert.match(shimSrc, /fun injectFallbackOnPageStarted\(view:\s*WebView,\s*url:\s*String\?\s*=\s*view\.url\)/);
@@ -124,8 +124,8 @@ test('Phase B (F-09): BridgeShimInjector is reconstructed cleanly with origin ga
   assert.equal(shimCodeOnly.includes('AndroidBotBridge'), false);
   assert.equal(shimSrc.includes('com.cuyara.lite'), false);
 
-  const mainActivity = readRepoFile('android', 'app', 'src', 'main', 'java', 'com', 'cuyara', 'core', 'MainActivity.kt');
-  assert.match(mainActivity, /import com\.cuyara\.core\.webview\.BridgeShimInjector/);
+  const mainActivity = readRepoFile('android', 'app', 'src', 'main', 'java', 'wa', 'agent', 'cuya', 'MainActivity.kt');
+  assert.match(mainActivity, /import wa\.agent\.cuya\.webview\.BridgeShimInjector/);
   assert.match(mainActivity, /private lateinit var shimInjector:\s*BridgeShimInjector/);
   assert.match(mainActivity, /shimInjector\s*=\s*BridgeShimInjector\(applicationContext\)/);
   assert.match(mainActivity, /shimInjector\.registerDocumentStartIfEnabled\(webView\)/);
@@ -137,9 +137,9 @@ test('Phase B (F-09): BridgeShimInjector is reconstructed cleanly with origin ga
     'src',
     'main',
     'java',
-    'com',
-    'cuyara',
-    'core',
+    'wa',
+    'agent',
+    'cuya',
     'webview',
     'BotWebViewClient.kt'
   );
@@ -154,22 +154,22 @@ test('Phase D (F-17): BotWebViewClient, MainActivity, BackgroundReliabilityManag
     'src',
     'main',
     'java',
-    'com',
-    'cuyara',
-    'core',
+    'wa',
+    'agent',
+    'cuya',
     'webview',
     'BotWebViewClient.kt'
   );
-  const mainActivity = readRepoFile('android', 'app', 'src', 'main', 'java', 'com', 'cuyara', 'core', 'MainActivity.kt');
+  const mainActivity = readRepoFile('android', 'app', 'src', 'main', 'java', 'wa', 'agent', 'cuya', 'MainActivity.kt');
   const bgManager = readRepoFile(
     'android',
     'app',
     'src',
     'main',
     'java',
-    'com',
-    'cuyara',
-    'core',
+    'wa',
+    'agent',
+    'cuya',
     'system',
     'BackgroundReliabilityManager.kt'
   );
@@ -179,9 +179,9 @@ test('Phase D (F-17): BotWebViewClient, MainActivity, BackgroundReliabilityManag
     'src',
     'main',
     'java',
-    'com',
-    'cuyara',
-    'core',
+    'wa',
+    'agent',
+    'cuya',
     'system',
     'AppUpdateManager.kt'
   );
@@ -321,10 +321,10 @@ test('Phase C, E & F (F-10, F-11, F-18): Gradle asset guard, ProGuard rules, rep
 
   // Phase E: R8 intentionally disabled until physical APK verification; ProGuard keeps intact
   assert.match(appGradle, /isMinifyEnabled\s*=\s*false/);
-  assert.match(proguard, /com\.cuyara\.core\.MainActivity/);
-  assert.match(proguard, /com\.cuyara\.core\.service\.BotForegroundService/);
-  assert.match(proguard, /com\.cuyara\.core\.service\.BootCompletedReceiver/);
-  assert.match(proguard, /com\.cuyara\.core\.service\.StudentAlarmReceiver/);
+  assert.match(proguard, /wa\.agent\.cuya\.MainActivity/);
+  assert.match(proguard, /wa\.agent\.cuya\.service\.BotForegroundService/);
+  assert.match(proguard, /wa\.agent\.cuya\.service\.BootCompletedReceiver/);
+  assert.match(proguard, /wa\.agent\.cuya\.service\.StudentAlarmReceiver/);
   assert.match(proguard, /com\.caoccao\.javet\.\*\*/);
   assert.match(proguard, /com\.arthenica\.ffmpegkit\.\*\*/);
 
@@ -393,7 +393,7 @@ test('Android CI Readiness: complete Gradle 9.3.1 Wrapper, AGP 9.1.1 compatibili
   assert.match(ciYml, /name:\s*cuyara-core-debug-apk/);
   assert.match(ciYml, /android-apk:\s*\n\s*name:\s*Build Android Debug APK/);
   assert.match(ciYml, /retention-days:\s*7/);
-  assert.match(ciYml, /com\.cuyara\.core\.debug/);
+  assert.match(ciYml, /wa\.agent\.cuya\.debug/);
   assert.equal(ciYml.includes('assembleRelease'), false, 'Debug CI workflow must not invoke assembleRelease');
   assert.equal(/^\s*run:\s*gradle\s+/m.test(ciYml), false, 'CI must invoke ./gradlew wrapper rather than global gradle');
 
@@ -405,7 +405,7 @@ test('Android CI Readiness: complete Gradle 9.3.1 Wrapper, AGP 9.1.1 compatibili
   assert.match(releaseYml, /android-release-apk:\s*\n\s*name:\s*Build Signed Android Release APK/);
   assert.match(releaseYml, /needs:\s*prepare-release-assets/);
   assert.match(releaseYml, /retention-days:\s*3/);
-  assert.match(releaseYml, /com\.cuyara\.core/);
+  assert.match(releaseYml, /wa\.agent\.cuya/);
   assert.equal(releaseYml.includes('assembleDebug'), false, 'Release workflow must not invoke assembleDebug');
   assert.equal(releaseYml.includes('android-apk'), false, 'Release workflow must not depend on Debug job android-apk');
   assert.equal(/^\s*run:\s*gradle\s+/m.test(releaseYml), false, 'Release CI must invoke ./gradlew wrapper rather than global gradle');
