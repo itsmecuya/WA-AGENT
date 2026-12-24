@@ -53,8 +53,8 @@ class AppUpdateManager(
 
     fun getInstalledVersionInfoJson(): JSONObject {
         val pkgInfo = getInstalledPackageInfo(withSigning = false)
-        val versionName = pkgInfo?.versionName ?: "1.2.0"
-        val versionCode = if (pkgInfo != null) PackageInfoCompat.getLongVersionCode(pkgInfo) else 3L
+        val versionName = pkgInfo?.versionName ?: "1.0.0"
+        val versionCode = if (pkgInfo != null) PackageInfoCompat.getLongVersionCode(pkgInfo) else 1L
         val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.packageManager.canRequestPackageInstalls()
         } else {
@@ -427,7 +427,7 @@ class AppUpdateManager(
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "CUYARA-Core-Updater/1.0")
+                setRequestProperty("User-Agent", "WA-AGENT-Updater/1.0")
             }
             val code = conn.responseCode
             if (code in 300..399) {
@@ -466,7 +466,7 @@ class AppUpdateManager(
 
     private fun sanitizeApkFileName(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val base = if (cleaned.isNotBlank()) cleaned else "cuyara-core-update.apk"
+        val base = if (cleaned.isNotBlank()) cleaned else "wa-agent-update.apk"
         return if (base.lowercase(Locale.US).endsWith(".apk")) base else "$base.apk"
     }
 

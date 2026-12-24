@@ -613,9 +613,9 @@ test('10. Android runtime resolves valid app-private temp root, survives cache e
         'src',
         'main',
         'java',
-        'com',
-        'cuyara',
-        'core',
+        'wa',
+        'agent',
+        'cuya',
         'runtime',
         'LocalNodeRuntimeEngine.kt'
       ),

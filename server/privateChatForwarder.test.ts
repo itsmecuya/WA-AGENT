@@ -134,7 +134,7 @@ test('PrivateChatForwarder formats incoming 1-on-1 text with structured Sender &
     assert.equal(sentRecords.length, 3);
 
     const text = String(sentRecords[0].payload.text);
-    assert.match(text, /📨 \*CUYARA MESSAGE FORWARD\*/);
+    assert.match(text, /📨 \*WA AGENT MESSAGE FORWARD\*/);
     assert.match(text, /👤 \*SENDER INFORMATION\*/);
     assert.match(text, /📱 Sender Number: `\+628555666777`/);
     assert.match(text, /🏷️ Sender Name: Budi Santoso/);
@@ -144,7 +144,7 @@ test('PrivateChatForwarder formats incoming 1-on-1 text with structured Sender &
     assert.match(text, /Halo, cek pesanan saya dong/);
     assert.match(text, /📎 \*MEDIA INFORMATION\*/);
     assert.match(text, /🕒 Timestamp: 17:15:30, Selasa, 8 Desember 2026 \(WIB\)/);
-    assert.match(text, /⚡ \*CUYARA CORE\*$/);
+    assert.match(text, /⚡ \*WA AGENT\*$/);
 
     // Check destinations received it
     const targets = sentRecords.map((r) => r.jid).sort();

@@ -953,12 +953,13 @@ export const controlApiClient = {
   },
   getStudioMessages: (
     chatId: string,
-    params?: { limit?: number; before?: number },
+    params?: { limit?: number; before?: number; beforeMessageId?: string },
     requestInit?: { signal?: AbortSignal }
   ) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set('limit', String(params.limit));
     if (typeof params?.before === 'number') qs.set('before', String(params.before));
+    if (params?.beforeMessageId) qs.set('beforeMessageId', params.beforeMessageId);
     const q = qs.toString();
     return apiJson<StudioMessagesResponse>(
       `/api/bot/studio/conversations/${encodeURIComponent(chatId)}/messages${q ? `?${q}` : ''}`,
@@ -988,13 +989,41 @@ export const controlApiClient = {
       method: 'PUT',
       body: JSON.stringify(policy),
     }),
+  updateStudioMediaSettings: (settings: {
+    autoDownloadMedia?: boolean;
+    maxMediaFileSizeMb?: number;
+    maxMediaStorageMb?: number;
+    allowedMediaKinds?: string[];
+  }) =>
+    apiJson<{
+      mediaSettings: {
+        autoDownloadMedia: boolean;
+        maxMediaFileSizeMb: number;
+        maxMediaStorageMb: number;
+        allowedMediaKinds: string[];
+      };
+    }>('/api/bot/studio/media-settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  retryStudioMediaDownload: (recordId: string) =>
+    apiJson<{
+      ok: boolean;
+      status: 'QUEUED' | 'ALREADY_AVAILABLE' | 'NOT_FOUND' | 'UNAVAILABLE';
+      reason?: string;
+    }>(`/api/bot/studio/media/${encodeURIComponent(recordId)}/retry`, {
+      method: 'POST',
+    }),
   clearStudioArchive: (deleteMedia = false) =>
     apiJson<{ deletedConversations: number; deletedMessages: number }>(
       `/api/bot/studio/archive${deleteMedia ? '?deleteMedia=1' : ''}`,
       { method: 'DELETE' }
     ),
   getStudioMediaUrl: (recordId: string, download = false) =>
-    `/api/bot/studio/media/${encodeURIComponent(recordId)}/file${download ? '?download=1' : ''}`,
+    buildAuthenticatedMediaUrl(`/api/bot/studio/media/${encodeURIComponent(recordId)}/file`, {
+      download,
+      botId: currentActiveBotId,
+    }),
 
   // Automation Studio
   getWorkflowsSnapshot: () => apiJson<AutomationSnapshot>('/api/bot/workflows'),

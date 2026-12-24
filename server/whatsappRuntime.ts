@@ -2,12 +2,14 @@ import makeWASocket, {
   areJidsSameUser,
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   extractMessageContent,
   fetchLatestBaileysVersion,
   getContentType,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   WAMessageStatus,
+  WAMessageStubType,
   type ConnectionState,
   type WAMessage,
   type WASocket,
@@ -280,6 +282,7 @@ import type {
   StudioConversationSummary,
   StudioConversationsResponse,
   StudioFilterCategory,
+  StudioMediaArchiveSettings,
   StudioMessagesResponse,
   StudioRetentionPolicy,
   QrGenerationRecord,
@@ -1341,6 +1344,7 @@ export class WhatsAppBotRuntime {
         botId: this.botId,
         getCapturedMediaById: (id) => this.storyHandler.getCapturedMediaById(id),
         getAutoReadChatEnabled: () => this.groupAutomation.isFeatureEnabled('auto.read'),
+        fullHistorySyncEnabled: false,
       }
     );
 
@@ -2956,7 +2960,7 @@ export class WhatsAppBotRuntime {
 
   getStudioMessages(
     chatId: string,
-    options?: { limit?: number; beforeTimestampMs?: number }
+    options?: { limit?: number; beforeTimestampMs?: number; beforeMessageId?: string }
   ): StudioMessagesResponse {
     return this.studioArchive.getMessages(chatId, options);
   }
@@ -2973,6 +2977,24 @@ export class WhatsAppBotRuntime {
     return this.studioArchive.updateRetention(policy);
   }
 
+  updateStudioMediaSettings(
+    settings: Partial<StudioMediaArchiveSettings>
+  ): StudioMediaArchiveSettings {
+    return this.studioArchive.updateMediaSettings(settings);
+  }
+
+  retryStudioMediaDownload(recordId: string): {
+    ok: boolean;
+    status: 'QUEUED' | 'ALREADY_AVAILABLE' | 'NOT_FOUND' | 'UNAVAILABLE';
+    reason?: string;
+  } {
+    const sock = this.activeSocket;
+    return this.studioArchive.retryMediaDownload(
+      recordId,
+      sock ? this.createStudioMediaDownloader(sock) : undefined
+    );
+  }
+
   deleteStudioConversation(chatId: string, options?: { deleteMedia?: boolean }): boolean {
     return this.studioArchive.deleteConversation(chatId, options);
   }
@@ -2984,10 +3006,43 @@ export class WhatsAppBotRuntime {
     return this.studioArchive.clearArchive(options);
   }
 
-  resolveStudioMediaFile(
-    recordId: string
-  ): { absPath: string; mimeType: string; fileName: string } | null {
+  resolveStudioMediaFile(recordId: string): {
+    absPath: string;
+    mimeType: string;
+    fileName: string;
+    sha256?: string;
+    sizeBytes: number;
+  } | null {
     return this.studioArchive.resolveMediaFile(recordId);
+  }
+
+  private createStudioMediaDownloader(sock: WASocket): (msg: WAMessage) => Promise<Buffer> {
+    const reuploadFn =
+      typeof sock?.updateMediaMessage === 'function'
+        ? (m: WAMessage) => sock.updateMediaMessage(m)
+        : undefined;
+    return async (targetMsg: WAMessage): Promise<Buffer> =>
+      withScopedBaileysTempWorkspace(
+        { feature: 'studio-media-archive', botId: this.botId },
+        async () =>
+          await downloadMediaMessage(
+            targetMsg,
+            'buffer',
+            {},
+            reuploadFn
+              ? { logger: this.silentBaileysLogger, reuploadRequest: reuploadFn }
+              : undefined
+          )
+      );
+  }
+
+  private enqueueStudioNormalMedia(sock: WASocket, msg: WAMessage): void {
+    if (!msg?.key?.id || !msg.message || hasViewOnceContainerOrFlag(msg.message)) return;
+    try {
+      this.studioArchive.enqueueMediaArchive(msg, this.createStudioMediaDownloader(sock));
+    } catch {
+      // Non-fatal: never disrupt message handling if Studio media archival fails
+    }
   }
 
   getPersonalReminderTodoManager(): PersonalReminderTodoManager {
@@ -5368,6 +5423,7 @@ export class WhatsAppBotRuntime {
 
   private disposeSocketListeners(sock: WASocket | null | undefined): void {
     this.attachedListenersCount = 0;
+    this.studioArchive.setDefaultMediaDownloader(null);
     this.nativeQuickReplyTest.abortPendingAckWaiters('socket_disposed');
     if (!sock?.ev) return;
     try {
@@ -5375,6 +5431,8 @@ export class WhatsAppBotRuntime {
       sock.ev.removeAllListeners('creds.update');
       sock.ev.removeAllListeners('messages.upsert');
       sock.ev.removeAllListeners('messages.update');
+      sock.ev.removeAllListeners('messages.reaction');
+      sock.ev.removeAllListeners('messaging-history.set');
       sock.ev.removeAllListeners('message-receipt.update');
       sock.ev.removeAllListeners('contacts.upsert');
       sock.ev.removeAllListeners('contacts.update');
@@ -6864,6 +6922,7 @@ export class WhatsAppBotRuntime {
     });
 
     this.messageListenerAttached = true;
+    this.studioArchive.setDefaultMediaDownloader(this.createStudioMediaDownloader(sock));
 
     sock.ev.on('messages.update', (updates) => {
       if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
@@ -6879,6 +6938,32 @@ export class WhatsAppBotRuntime {
         const cfg = this.configManager.get();
         const receivedAtMs = Date.now();
         for (const item of updates) {
+          if (item?.key?.id && item.key.remoteJid && item.key.remoteJid !== 'status@broadcast') {
+            const upd = item.update;
+            try {
+              if (upd?.messageStubType === WAMessageStubType.REVOKE || upd?.message === null) {
+                this.studioArchive.applyRevokedMessage(item.key.remoteJid, item.key.id, receivedAtMs);
+              } else if (upd?.message) {
+                const inspectedUpd = inspectProtocolOrEdit(upd.message, item.key);
+                if (inspectedUpd?.kind === 'REVOKE' && inspectedUpd.targetKey?.id) {
+                  this.studioArchive.applyRevokedMessage(
+                    inspectedUpd.targetKey.remoteJid || item.key.remoteJid,
+                    inspectedUpd.targetKey.id,
+                    receivedAtMs
+                  );
+                } else if (inspectedUpd?.kind === 'EDIT' && inspectedUpd.targetKey?.id) {
+                  this.studioArchive.applyEditedMessage(
+                    inspectedUpd.targetKey.remoteJid || item.key.remoteJid,
+                    inspectedUpd.targetKey.id,
+                    inspectedUpd.editedContent,
+                    receivedAtMs
+                  );
+                }
+              }
+            } catch {
+              // Non-fatal: never interrupt socket updates for Studio mirroring
+            }
+          }
           if (item?.key?.id && item.key.fromMe !== false) {
             const stubArr = (item.update as { messageStubParameters?: unknown[] } | undefined)
               ?.messageStubParameters;
@@ -7097,6 +7182,54 @@ export class WhatsAppBotRuntime {
           err instanceof Error ? err.message : 'messages.update story wrapper error'
         );
         this.logger.push('WARN', 'STORY', `Error terisolasi di listener story messages.update: ${reason}`);
+      }
+    });
+
+    sock.ev.on('messages.reaction', (reactions) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      if (!Array.isArray(reactions)) return;
+      for (const item of reactions) {
+        try {
+          const targetKey = item?.key;
+          const reaction = item?.reaction;
+          if (!targetKey?.remoteJid || !targetKey?.id || targetKey.remoteJid === 'status@broadcast') {
+            continue;
+          }
+          const senderId = reaction?.key?.fromMe
+            ? 'self'
+            : (reaction?.key as { participantAlt?: string | null } | undefined)?.participantAlt ||
+              reaction?.key?.participant ||
+              reaction?.key?.remoteJid ||
+              'unknown';
+          this.studioArchive.applyReaction(
+            targetKey.remoteJid,
+            targetKey.id,
+            reaction?.text || '',
+            senderId,
+            undefined,
+            Date.now()
+          );
+        } catch {
+          // Non-fatal
+        }
+      }
+    });
+
+    sock.ev.on('messaging-history.set', (history) => {
+      if (this.boundSocketEpochs.get(sock) !== epoch || epoch !== this.socketEpoch) return;
+      const messages = Array.isArray(history?.messages) ? history.messages : [];
+      if (messages.length === 0) return;
+      try {
+        // Bounded ingestion so a large history burst never stalls Android runtime memory
+        const slice = messages.slice(-200);
+        for (const hMsg of slice) {
+          if (!hMsg?.key?.id || !hMsg.message) continue;
+          const rJid = hMsg.key.remoteJid || '';
+          if (!rJid || rJid === 'status@broadcast') continue;
+          this.studioArchive.archiveMessage(hMsg, undefined, { sourceType: 'HISTORY_SYNC' });
+        }
+      } catch {
+        // Non-fatal
       }
     });
 
@@ -7766,6 +7899,16 @@ export class WhatsAppBotRuntime {
     }
 
     if (this.commandHandler.isBotOwnMessageId(msg.key.id)) {
+      if (remoteJid !== 'status@broadcast') {
+        try {
+          const ownRec = this.studioArchive.archiveMessage(msg);
+          if (ownRec && ownRec.mediaDownloadStatus === 'QUEUED') {
+            this.enqueueStudioNormalMedia(sock, msg);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
       return;
     }
 
@@ -7848,6 +7991,43 @@ export class WhatsAppBotRuntime {
       return;
     }
 
+    // Mirror protocol edits/revokes and reactions into Studio for ALL chats before priority-only filtering
+    try {
+      const inspectedCtrl = inspectProtocolOrEdit(msg.message, msg.key);
+      if (inspectedCtrl?.kind === 'REVOKE' && inspectedCtrl.targetKey?.id) {
+        this.studioArchive.applyRevokedMessage(
+          inspectedCtrl.targetKey.remoteJid || remoteJid,
+          inspectedCtrl.targetKey.id,
+          receivedAtMs
+        );
+      } else if (inspectedCtrl?.kind === 'EDIT' && inspectedCtrl.targetKey?.id) {
+        this.studioArchive.applyEditedMessage(
+          inspectedCtrl.targetKey.remoteJid || remoteJid,
+          inspectedCtrl.targetKey.id,
+          inspectedCtrl.editedContent,
+          receivedAtMs
+        );
+      } else {
+        const unwrappedCtrl = unwrapMessageContainers(msg.message) ?? msg.message;
+        const reactMsg = unwrappedCtrl?.reactionMessage;
+        if (reactMsg?.key?.id) {
+          const reactSender = msg.key.fromMe
+            ? 'self'
+            : msg.key.participantAlt || msg.key.participant || remoteJid;
+          this.studioArchive.applyReaction(
+            reactMsg.key.remoteJid || remoteJid,
+            reactMsg.key.id,
+            reactMsg.text || '',
+            reactSender,
+            msg.pushName || undefined,
+            receivedAtMs
+          );
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
     if (await this.messageMonitor.handlePossibleProtocolOrEdit(sock, msg)) {
       return;
     }
@@ -7860,7 +8040,10 @@ export class WhatsAppBotRuntime {
 
     const summary = extractMessageSummary(msg.message);
     try {
-      this.studioArchive.archiveMessage(msg, summary);
+      const archivedRec = this.studioArchive.archiveMessage(msg, summary);
+      if (archivedRec && archivedRec.mediaDownloadStatus === 'QUEUED') {
+        this.enqueueStudioNormalMedia(sock, msg);
+      }
     } catch {
       // Non-fatal: never disrupt message handling if local Studio persistence fails
     }

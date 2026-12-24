@@ -75,6 +75,7 @@ import type {
   ServerAutoResponderRule,
   ServerScheduledTask,
   StudioFilterCategory,
+  StudioMediaArchiveSettings,
   StudioRetentionPolicy,
   StickerAudioAspectRatio,
   StickerAudioMode,
@@ -4469,10 +4470,15 @@ export function createBotApiRouter(
         beforeRaw !== undefined && beforeRaw !== '' && Number.isFinite(Number(beforeRaw))
           ? Number(beforeRaw)
           : undefined;
+      const beforeMessageId =
+        typeof req.query.beforeMessageId === 'string' && req.query.beforeMessageId.trim()
+          ? req.query.beforeMessageId.trim()
+          : undefined;
       res.json(
         resolveRuntime(req).getStudioMessages(chatId, {
           limit: Number.isFinite(limit) ? limit : 80,
           beforeTimestampMs,
+          beforeMessageId,
         })
       );
     } catch (err) {
@@ -4535,6 +4541,42 @@ export function createBotApiRouter(
     }
   });
 
+  router.put('/bot/studio/media-settings', (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Partial<StudioMediaArchiveSettings>;
+      const updated = resolveRuntime(req).updateStudioMediaSettings({
+        autoDownloadMedia:
+          typeof body.autoDownloadMedia === 'boolean' ? body.autoDownloadMedia : undefined,
+        maxMediaFileSizeMb:
+          typeof body.maxMediaFileSizeMb === 'number' ? body.maxMediaFileSizeMb : undefined,
+        maxMediaStorageMb:
+          typeof body.maxMediaStorageMb === 'number' ? body.maxMediaStorageMb : undefined,
+        allowedMediaKinds: Array.isArray(body.allowedMediaKinds) ? body.allowedMediaKinds : undefined,
+      });
+      res.json({ mediaSettings: updated });
+    } catch (err) {
+      sendRouteError(res, err, 400, 'Gagal menyimpan pengaturan media Studio.');
+    }
+  });
+
+  router.post('/bot/studio/media/:recordId/retry', (req: Request, res: Response) => {
+    try {
+      const recordId = String(req.params.recordId ?? '').trim();
+      if (!recordId || recordId.includes('..') || recordId.includes('/') || recordId.includes('\\')) {
+        res.status(400).json({ error: 'Invalid studio media record id.' });
+        return;
+      }
+      const result = resolveRuntime(req).retryStudioMediaDownload(recordId);
+      if (!result.ok && result.status === 'NOT_FOUND') {
+        res.status(404).json(result);
+        return;
+      }
+      res.status(result.ok ? 200 : 409).json(result);
+    } catch (err) {
+      sendRouteError(res, err, 400, 'Gagal mengulang unduhan media Studio.');
+    }
+  });
+
   router.delete('/bot/studio/archive', (req: Request, res: Response) => {
     try {
       const deleteMedia = req.query.deleteMedia === '1';
@@ -4556,11 +4598,16 @@ export function createBotApiRouter(
         res.status(404).json({ error: 'Media tidak tersedia di penyimpanan lokal.' });
         return;
       }
-      const asDownload = req.query.download === '1';
+      const asDownload =
+        req.query.download === '1' ||
+        /^(application\/(json|zip|x-zip-compressed|octet-stream)|text\/plain)/i.test(resolved.mimeType);
       const safeName = getSafeDownloadFilename(resolved.fileName, 'media.bin');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', asDownload ? 'private, no-cache' : 'private, max-age=300');
       res.setHeader('Content-Type', resolved.mimeType);
+      if (resolved.sha256) {
+        res.setHeader('ETag', `"${resolved.sha256}"`);
+      }
       res.setHeader(
         'Content-Disposition',
         `${asDownload ? 'attachment' : 'inline'}; filename="${safeName}"`

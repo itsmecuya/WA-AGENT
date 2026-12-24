@@ -126,6 +126,7 @@ const PluginEcosystemView = lazyNamed(() => import('./components/PluginEcosystem
 const AutomationStudioView = lazyNamed(() => import('./components/AutomationStudioView'), 'AutomationStudioView');
 const ControlRoutingView = lazyNamed(() => import('./components/ControlRoutingView'), 'ControlRoutingView');
 const PrivateChatForwarderPanel = lazyNamed(() => import('./components/PrivateChatForwarderPanel'), 'PrivateChatForwarderPanel');
+const StudioInboxView = lazyNamed(() => import('./components/StudioInboxView'), 'StudioInboxView');
 const SchedulerBroadcastView = lazyNamed(() => import('./components/SchedulerBroadcastView'), 'SchedulerBroadcastView');
 const QrPdfAiToolsView = lazyNamed(() => import('./components/QrPdfAiToolsView'), 'QrPdfAiToolsView');
 const SystemControlView = lazyNamed(() => import('./components/SystemControlView'), 'SystemControlView');
@@ -196,10 +197,12 @@ import {
   SlidersHorizontal,
   Sun,
   Moon,
+  Inbox,
 } from 'lucide-react';
 
 type NavSectionId =
   | 'dashboard'
+  | 'studio-inbox'
   | 'bots'
   | 'pairing'
   | 'features'
@@ -228,6 +231,7 @@ interface NavItemConfig {
 
 const NAV_ITEM_DEFINITIONS: NavItemConfig[] = [
   { id: 'dashboard', icon: LayoutDashboard, group: 'CORE' },
+  { id: 'studio-inbox', icon: Inbox, group: 'CORE' },
   { id: 'bots', icon: Bot, group: 'CORE' },
   { id: 'pairing', icon: QrCode, group: 'CORE' },
   { id: 'features', icon: Sliders, group: 'CORE' },
@@ -1706,6 +1710,8 @@ export default function App() {
     switch (id) {
       case 'dashboard':
         return copy.nav.dashboard;
+      case 'studio-inbox':
+        return copy.nav.studioInbox;
       case 'bots':
         return copy.nav.bots;
       case 'pairing':
@@ -3241,6 +3247,26 @@ export default function App() {
                 />
               )}
 
+              {activeSection === 'studio-inbox' && (
+                <ErrorBoundary
+                  resetKey={`studio-inbox:${activeBotId}`}
+                  title={lang === 'id' ? 'Kendala tampilan Studio Inbox' : 'Studio Inbox display issue'}
+                  description={
+                    lang === 'id'
+                      ? 'Terjadi kesalahan saat menampilkan arsip percakapan lokal. Data WhatsApp Anda tetap aman.'
+                      : 'An error occurred while rendering the local conversation archive. Your WhatsApp data remains safe.'
+                  }
+                  retryLabel={lang === 'id' ? 'Coba Lagi' : 'Retry'}
+                  onReset={() => void refreshBridgeState()}
+                >
+                  <StudioInboxView
+                    key={activeBotId}
+                    language={lang}
+                    isMock={info.isMock}
+                    onOpenForwarder={() => navigateToSection('private-forwarder')}
+                  />
+                </ErrorBoundary>
+              )}
               {activeSection === 'private-forwarder' && (
                 <PrivateChatForwarderPanel
                   key={activeBotId}
@@ -3396,9 +3422,9 @@ export default function App() {
           {(
             [
               { id: 'dashboard', label: lang === 'id' ? 'Home' : 'Home', icon: LayoutDashboard },
+              { id: 'studio-inbox', label: 'Studio', icon: Inbox },
               { id: 'bots', label: lang === 'id' ? 'Bots' : 'Bots', icon: Bot },
               { id: 'pairing', label: lang === 'id' ? 'Pair' : 'Pair', icon: QrCode },
-              { id: 'logs', label: lang === 'id' ? 'Log' : 'Logs', icon: ScrollText },
             ] as const
           ).map((dockItem) => {
             const DockIcon = dockItem.icon;
@@ -3430,9 +3456,9 @@ export default function App() {
             const isDrawerSectionActive =
               mobileNavOpen ||
               (activeSection !== 'dashboard' &&
+                activeSection !== 'studio-inbox' &&
                 activeSection !== 'bots' &&
-                activeSection !== 'pairing' &&
-                activeSection !== 'logs');
+                activeSection !== 'pairing');
             return (
               <button
                 type="button"

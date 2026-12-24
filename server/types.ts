@@ -2842,12 +2842,48 @@ export interface StudioContactPayload {
   vcard?: string;
 }
 
+export type StudioMediaDownloadStatus =
+  | 'QUEUED'
+  | 'DOWNLOADING'
+  | 'SAVED'
+  | 'SKIPPED'
+  | 'FAILED';
+
+export interface StudioReaction {
+  emoji: string;
+  senderId: string;
+  senderName?: string;
+  timestampMs: number;
+}
+
+export interface StudioMediaArchiveSettings {
+  autoDownloadMedia: boolean;
+  maxMediaFileSizeMb: number;
+  maxMediaStorageMb: number;
+  allowedMediaKinds: StudioMessageKind[];
+}
+
+export interface StudioHistorySyncStatus {
+  supported: boolean;
+  fullHistoryEnabled: boolean;
+  note: string;
+  lastSyncedAtMs?: number;
+  syncedMessageCount?: number;
+}
+
+export interface StudioMessageCursor {
+  beforeTimestampMs: number;
+  beforeMessageId: string;
+}
+
 export interface StudioMessageRecord {
   id: string;
   chatId: string;
   messageId: string;
   senderId: string;
   senderName: string;
+  participantJid?: string;
+  pushName?: string;
   timestampMs: number;
   direction: StudioMessageDirection;
   messageKind: StudioMessageKind;
@@ -2860,14 +2896,22 @@ export interface StudioMessageRecord {
   mediaFileName?: string;
   mediaSizeBytes?: number;
   mediaDurationSec?: number;
+  mediaSha256?: string;
   mediaAvailability: StudioMediaAvailability;
   mediaUnavailableReason?: string;
+  mediaDownloadStatus?: StudioMediaDownloadStatus;
+  mediaDownloadAttempts?: number;
+  mediaErrorCode?: string;
   isViewOnce?: boolean;
   rvoLinkedMediaId?: string;
+  editedAtMs?: number;
+  revokedAtMs?: number;
+  isSystem?: boolean;
+  reactions?: StudioReaction[];
   location?: StudioLocationPayload;
   contact?: StudioContactPayload;
   sourceMeta?: {
-    sourceType?: 'LIVE' | 'RVO' | 'MEDIA_INDEX' | 'DEMO';
+    sourceType?: 'LIVE' | 'RVO' | 'MEDIA_INDEX' | 'HISTORY_SYNC' | 'DEMO';
     contentType?: string;
   };
   openedInStudio: boolean;
@@ -2904,6 +2948,13 @@ export interface StudioReadReceiptPolicy {
   autoReadStatusEnabled: boolean;
 }
 
+export interface StudioMediaStorageStats {
+  usedBytes: number;
+  savedCount: number;
+  queuedCount: number;
+  failedCount: number;
+}
+
 export interface StudioConversationsResponse {
   botId: string;
   schemaVersion: number;
@@ -2912,6 +2963,9 @@ export interface StudioConversationsResponse {
   totalUnopened: number;
   totalMessages: number;
   retention: StudioRetentionPolicy;
+  mediaSettings?: StudioMediaArchiveSettings;
+  mediaStats?: StudioMediaStorageStats;
+  historySyncStatus?: StudioHistorySyncStatus;
   readReceiptPolicy: StudioReadReceiptPolicy;
   updatedAtMs: number;
 }
@@ -2922,6 +2976,7 @@ export interface StudioMessagesResponse {
   conversation: StudioConversationSummary | null;
   messages: StudioMessageRecord[];
   hasMore: boolean;
+  nextCursor?: StudioMessageCursor | null;
   readReceiptPolicy: StudioReadReceiptPolicy;
 }
 

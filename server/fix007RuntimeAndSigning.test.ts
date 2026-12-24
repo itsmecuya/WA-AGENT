@@ -421,15 +421,15 @@ test('FIX-007 Part B & C: Android Gradle, Manifest, and CI workflow preserve SDK
   const rootGitignore = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8');
   const androidGitignore = fs.readFileSync(path.join(rootDir, 'android', '.gitignore'), 'utf8');
 
-  // Preserve Android SDK, package ID, ABI, and Release signing for CUYARA Core
-  assert.match(appGradle, /namespace\s*=\s*"com\.cuyara\.core"/);
-  assert.match(appGradle, /applicationId\s*=\s*"com\.cuyara\.core"/);
+  // Preserve Android SDK, package ID, ABI, and Release signing for WA AGENT
+  assert.match(appGradle, /namespace\s*=\s*"wa\.agent\.cuya"/);
+  assert.match(appGradle, /applicationId\s*=\s*"wa\.agent\.cuya"/);
   assert.match(appGradle, /compileSdk\s*=\s*36/);
   assert.match(appGradle, /targetSdk\s*=\s*36/);
   assert.match(appGradle, /minSdk\s*=\s*26/);
   assert.match(appGradle, /abiFilters\s*\+=\s*listOf\("arm64-v8a"\)/);
-  assert.match(appGradle, /versionCode\s*=\s*3/);
-  assert.match(appGradle, /versionName\s*=\s*"1\.2\.0"/);
+  assert.match(appGradle, /versionCode\s*=\s*1/);
+  assert.match(appGradle, /versionName\s*=\s*"1\.0\.0"/);
   assert.match(appGradle, /applicationIdSuffix\s*=\s*"\.debug"/);
   assert.match(appGradle, /versionNameSuffix\s*=\s*"-debug"/);
   assert.match(appGradle, /CUYARA_CORE_DEBUG_STORE_FILE/);
@@ -499,7 +499,7 @@ test('FIX-009 Task G: Release signing fails fast when missing, keeps Debug indep
   assert.match(releaseYml, /apksigner/);
   assert.match(releaseYml, /APK Signature Scheme v2\): true/);
   assert.match(releaseYml, /APK Signature Scheme v3\): true/);
-  assert.match(releaseYml, /com\.cuyara\.core/);
+  assert.match(releaseYml, /wa\.agent\.cuya/);
   assert.match(releaseYml, /arm64-v8a/);
   assert.match(releaseYml, /0x4000/);
   assert.match(releaseYml, /if:\s*always\(\)/);
@@ -534,13 +534,14 @@ test('FIX-009 Task G: Release signing fails fast when missing, keeps Debug indep
   assert.deepEqual(checkForbiddenFiles(rootDir), []);
 });
 
-test('CUYARA Core v1.2.0 (Build 3): Gradle metadata, package.json, welcome config, Developer Hub manifest, CI APK naming, and CHANGELOG.md match Core release candidate contract', () => {
+test('WA AGENT v1.0.0 (Build 1): Gradle metadata, package.json, welcome config, Developer Hub manifest, CI APK naming, and historical CHANGELOG.md match release contract', () => {
   const rootDir = process.cwd();
   const appGradle = fs.readFileSync(path.join(rootDir, 'android', 'app', 'build.gradle.kts'), 'utf8');
   const releaseYml = fs.readFileSync(
     path.join(rootDir, '.github', 'workflows', 'release-build.yml'),
     'utf8'
   );
+  const ciYml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'ci-build.yml'), 'utf8');
   const pkgJson = JSON.parse(
     fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
   ) as { version?: string };
@@ -553,26 +554,43 @@ test('CUYARA Core v1.2.0 (Build 3): Gradle metadata, package.json, welcome confi
   const productJson = JSON.parse(
     fs.readFileSync(path.join(rootDir, 'docs', 'distribution', 'developer-hub', 'product.json'), 'utf8')
   ) as { packageName?: string; version?: string; versionCode?: number };
+  const buildStamp = JSON.parse(
+    fs.readFileSync(
+      path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'bot-runtime', 'build-stamp.json'),
+      'utf8'
+    )
+  ) as { appPackageId?: string; appVersionName?: string; appVersionCode?: number };
+  const webIndexHtml = fs.readFileSync(
+    path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'web', 'index.html'),
+    'utf8'
+  );
   const changelogPath = path.join(rootDir, 'CHANGELOG.md');
   const configMigrationSrc = fs.readFileSync(
     path.join(rootDir, 'server', 'configMigration.ts'),
     'utf8'
   );
 
-  assert.match(appGradle, /applicationId\s*=\s*"com\.cuyara\.core"/);
-  assert.match(appGradle, /versionCode\s*=\s*3/);
-  assert.match(appGradle, /versionName\s*=\s*"1\.2\.0"/);
+  assert.match(appGradle, /applicationId\s*=\s*"wa\.agent\.cuya"/);
+  assert.match(appGradle, /versionCode\s*=\s*1/);
+  assert.match(appGradle, /versionName\s*=\s*"1\.0\.0"/);
   assert.match(appGradle, /abiFilters\s*\+=\s*listOf\("arm64-v8a"\)/);
-  assert.equal(pkgJson.version, '1.2.0');
-  assert.equal(welcomeJson.version, '1.2.0');
-  assert.equal(welcomeJson.latestAppVersion, '1.2.0');
-  assert.equal(welcomeJson.latestAppVersionCode, 3);
-  assert.equal(distWelcomeJson.version, '1.2.0');
-  assert.equal(distWelcomeJson.latestAppVersion, '1.2.0');
-  assert.equal(distWelcomeJson.latestAppVersionCode, 3);
-  assert.equal(productJson.packageName, 'com.cuyara.core');
-  assert.equal(productJson.version, '1.2.0');
-  assert.equal(productJson.versionCode, 3);
+  assert.equal(pkgJson.version, '1.0.0');
+  assert.equal(welcomeJson.version, '1.0.0');
+  assert.equal(welcomeJson.latestAppVersion, '1.0.0');
+  assert.equal(welcomeJson.latestAppVersionCode, 1);
+  assert.equal(distWelcomeJson.version, '1.0.0');
+  assert.equal(distWelcomeJson.latestAppVersion, '1.0.0');
+  assert.equal(distWelcomeJson.latestAppVersionCode, 1);
+  assert.equal(productJson.packageName, 'wa.agent.cuya');
+  assert.equal(productJson.version, '1.0.0');
+  assert.equal(productJson.versionCode, 1);
+  assert.equal(buildStamp.appPackageId, 'wa.agent.cuya');
+  assert.equal(buildStamp.appVersionName, '1.0.0');
+  assert.equal(buildStamp.appVersionCode, 1);
+  assert.match(webIndexHtml, /<title>WA AGENT/);
+  assert.equal(/<title>\s*CUYARA Core/i.test(webIndexHtml), false);
+  assert.match(ciYml, /test "\$DEBUG_PKG_ID" = "wa\.agent\.cuya\.debug"/);
+  assert.match(releaseYml, /test "\$PKG_ID" = "wa\.agent\.cuya"/);
   assert.match(releaseYml, /CUYARA\.Core\.v\$\{RELEASE_VERSION_NAME\}\.\$\{RELEASE_VERSION_CODE\}\.apk/);
   assert.match(releaseYml, /\$\{RELEASE_APK\}\.sha256/);
 

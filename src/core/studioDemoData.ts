@@ -69,6 +69,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       textContent: 'Sore, file desain sprint minggu ini sudah siap ditinjau.',
       mediaAvailability: 'NONE',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 42 * MIN,
     },
     {
       id: 'demo::raka::2',
@@ -87,6 +88,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       },
       mediaAvailability: 'NONE',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 38 * MIN,
     },
     {
       id: 'demo::raka::3',
@@ -108,6 +110,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       isViewOnce: true,
       openedInStudio: false,
       sourceMeta: { sourceType: 'RVO' },
+      archivedAtMs: BASE_TIME - 24 * MIN,
     },
     {
       id: 'demo::raka::4',
@@ -125,6 +128,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       mediaAvailability: 'UNAVAILABLE',
       mediaUnavailableReason: 'Sampel simulasi — file audio lokal tidak disertakan di mode preview.',
       openedInStudio: false,
+      archivedAtMs: BASE_TIME - 18 * MIN,
     },
     {
       id: 'demo::raka::5',
@@ -143,6 +147,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       mediaAvailability: 'UNAVAILABLE',
       mediaUnavailableReason: 'Dokumen belum tersimpan secara lokal pada demo preview.',
       openedInStudio: false,
+      archivedAtMs: BASE_TIME - 8 * MIN,
     },
 
     // Conversation 2: Nadia Kusuma (personal: location, contact, sticker, video unavailable)
@@ -164,6 +169,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       },
       mediaAvailability: 'NONE',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 3 * HOUR,
     },
     {
       id: 'demo::nadia::2',
@@ -181,6 +187,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       },
       mediaAvailability: 'NONE',
       openedInStudio: false,
+      archivedAtMs: BASE_TIME - 2 * HOUR - 20 * MIN,
     },
     {
       id: 'demo::nadia::3',
@@ -197,6 +204,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       mediaFileName: 'ok-sticker.svg',
       mediaAvailability: 'AVAILABLE',
       openedInStudio: false,
+      archivedAtMs: BASE_TIME - 90 * MIN,
     },
 
     // Conversation 3: Tim Operasional (group)
@@ -212,6 +220,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       textContent: 'Pengingat: sinkronisasi malam dijadwalkan pukul 21:00 WIB.',
       mediaAvailability: 'NONE',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 5 * HOUR,
     },
     {
       id: 'demo::ops::2',
@@ -231,6 +240,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       mediaAvailability: 'UNAVAILABLE',
       mediaUnavailableReason: 'Video tidak diunduh otomatis saat pesan diterima.',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 4 * HOUR - 12 * MIN,
     },
 
     // Conversation 4: Arsip Lama (archived)
@@ -250,6 +260,7 @@ export function createInitialStudioDemoMessages(): StudioMessageRecord[] {
       mediaAvailability: 'UNAVAILABLE',
       mediaUnavailableReason: 'Media arsip sudah kedaluwarsa.',
       openedInStudio: true,
+      archivedAtMs: BASE_TIME - 48 * HOUR,
     },
   ];
 }

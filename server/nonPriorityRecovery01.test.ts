@@ -503,7 +503,7 @@ test('4 & 5. Real messages.upsert forwards private messages from BOTH priority a
     );
 
     const forwardedText = String(destMessages()[0].payload.text || '');
-    assert.match(forwardedText, /CUYARA MESSAGE FORWARD/);
+    assert.match(forwardedText, /WA AGENT MESSAGE FORWARD/);
     assert.match(forwardedText, /\+628555111222/);
     assert.ok(forwardedText.includes(secretBody));
 

@@ -6,6 +6,7 @@ export interface UiCopy {
   mockWarningBanner: string;
   nav: {
     dashboard: string;
+    studioInbox: string;
     bots: string;
     pairing: string;
     features: string;
@@ -74,6 +75,7 @@ export const UI_COPY: Record<BotLanguage, UiCopy> = {
       'MODE MOCK ADAPTER PREVIEW — UI belum terhubung ke runtime Android/Baileys nyata. Status bukan koneksi WhatsApp sungguhan.',
     nav: {
       dashboard: 'Dashboard',
+      studioInbox: 'Studio Inbox',
       bots: 'Multi-Bot WhatsApp',
       pairing: 'Pairing & Sesi',
       features: 'Fitur & Perintah',
@@ -144,6 +146,7 @@ export const UI_COPY: Record<BotLanguage, UiCopy> = {
       'MOCK ADAPTER PREVIEW MODE — UI is not connected to a live Node.js/Android Baileys runtime. Status shown is not a real WhatsApp connection.',
     nav: {
       dashboard: 'Dashboard',
+      studioInbox: 'Studio Inbox',
       bots: 'Multi-Bot WhatsApp',
       pairing: 'Pairing & Session',
       features: 'Features & Commands',

@@ -194,6 +194,46 @@ export function verifyBundledAssetsSecurity({
   }
 }
 
+export function validateBundledAssetIdentity({
+  assetsRootDir = assetsDir,
+  expectedPackageId,
+  expectedVersionName,
+  expectedVersionCode,
+  requireWebIndex = fs.existsSync(distDir),
+}) {
+  const serverBundlePath = path.join(assetsRootDir, 'bot-runtime', 'server-bundle.cjs');
+  const buildStampPath = path.join(assetsRootDir, 'bot-runtime', 'build-stamp.json');
+  const stamp = JSON.parse(fs.readFileSync(buildStampPath, 'utf8'));
+  const bundleBytes = fs.readFileSync(serverBundlePath);
+  const actualSha = crypto.createHash('sha256').update(bundleBytes).digest('hex').slice(0, 16);
+
+  if (stamp.appPackageId !== expectedPackageId) {
+    throw new Error(
+      `[bundle:android-assets] build-stamp.json appPackageId (${stamp.appPackageId}) != expected (${expectedPackageId})`
+    );
+  }
+  if (stamp.appVersionName !== expectedVersionName || Number(stamp.appVersionCode) !== Number(expectedVersionCode)) {
+    throw new Error(
+      `[bundle:android-assets] build-stamp.json version (${stamp.appVersionName}#${stamp.appVersionCode}) != expected (${expectedVersionName}#${expectedVersionCode})`
+    );
+  }
+  if (stamp.bundleSha256 !== actualSha || Number(stamp.bundleSizeBytes) !== bundleBytes.length) {
+    throw new Error(
+      `[bundle:android-assets] build-stamp.json integrity mismatch for server-bundle.cjs`
+    );
+  }
+
+  if (requireWebIndex) {
+    const webIndexPath = path.join(assetsRootDir, 'web', 'index.html');
+    const html = fs.readFileSync(webIndexPath, 'utf8');
+    if (!html.includes('WA AGENT') || /<title>\s*CUYARA Core/i.test(html)) {
+      throw new Error(
+        '[bundle:android-assets] web/index.html does not match WA AGENT identity'
+      );
+    }
+  }
+}
+
 function collectFilesRecursively(dirPath, prefix, filterFn) {
   const results = [];
   if (!fs.existsSync(dirPath)) return results;
@@ -465,6 +505,14 @@ async function main() {
   verifyBundledAssetsSecurity({
     assetsRootDir: assetsDir,
     zipEntries: entries,
+    requireWebIndex: fs.existsSync(distDir),
+  });
+  const androidVersion = readSingleAndroidVersionSource();
+  validateBundledAssetIdentity({
+    assetsRootDir: assetsDir,
+    expectedPackageId: androidVersion.appPackageId,
+    expectedVersionName: androidVersion.appVersionName,
+    expectedVersionCode: androidVersion.appVersionCode,
     requireWebIndex: fs.existsSync(distDir),
   });
 

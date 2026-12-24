@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -27,6 +27,11 @@ import type {
   BotLanguage,
   StudioConversationSummary,
   StudioFilterCategory,
+  StudioHistorySyncStatus,
+  StudioMediaArchiveSettings,
+  StudioMediaStorageStats,
+  StudioMessageCursor,
+  StudioMessageKind,
   StudioMessageRecord,
   StudioReadReceiptPolicy,
   StudioRetentionPolicy,
@@ -74,6 +79,30 @@ function formatClock(tsMs: number): string {
   } catch {
     return '--:--';
   }
+}
+
+function getDateKey(tsMs: number): string {
+  const d = new Date(tsMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatDateSeparator(tsMs: number, isEn: boolean): string {
+  const d = new Date(tsMs);
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (getDateKey(d.getTime()) === getDateKey(now.getTime())) {
+    return isEn ? 'Today' : 'Hari Ini';
+  }
+  if (getDateKey(d.getTime()) === getDateKey(yesterday.getTime())) {
+    return isEn ? 'Yesterday' : 'Kemarin';
+  }
+  return d.toLocaleDateString(isEn ? 'en-US' : 'id-ID', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  });
 }
 
 function formatListTime(tsMs: number): string {
@@ -142,7 +171,16 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   const [conversations, setConversations] = useState<StudioConversationSummary[]>([]);
   const [totalUnopened, setTotalUnopened] = useState(0);
   const [totalMessages, setTotalMessages] = useState(0);
+  const DEFAULT_MEDIA_SETTINGS: StudioMediaArchiveSettings = {
+    autoDownloadMedia: true,
+    maxMediaFileSizeMb: 15,
+    maxMediaStorageMb: 150,
+    allowedMediaKinds: ['IMAGE', 'VIDEO', 'GIF', 'AUDIO', 'VOICE_NOTE', 'DOCUMENT', 'STICKER'],
+  };
   const [retention, setRetention] = useState<StudioRetentionPolicy>(STUDIO_DEMO_RETENTION);
+  const [mediaSettings, setMediaSettings] = useState<StudioMediaArchiveSettings>(DEFAULT_MEDIA_SETTINGS);
+  const [mediaStats, setMediaStats] = useState<StudioMediaStorageStats | null>(null);
+  const [historySyncStatus, setHistorySyncStatus] = useState<StudioHistorySyncStatus | null>(null);
   const [readReceiptPolicy, setReadReceiptPolicy] = useState<StudioReadReceiptPolicy>({
     studioNeverSendsReadReceipts: true,
     autoReadChatEnabled: false,
@@ -152,6 +190,9 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StudioMessageRecord[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [nextCursor, setNextCursor] = useState<StudioMessageCursor | null>(null);
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>({});
+  const [retryingMediaIds, setRetryingMediaIds] = useState<Record<string, boolean>>({});
 
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -160,8 +201,50 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   const [lightboxUrl, setLightboxUrl] = useState<{ url: string; caption?: string } | null>(null);
   const [showRetentionModal, setShowRetentionModal] = useState(false);
   const [retentionDraft, setRetentionDraft] = useState<StudioRetentionPolicy>(STUDIO_DEMO_RETENTION);
+  const [mediaSettingsDraft, setMediaSettingsDraft] = useState<StudioMediaArchiveSettings>(DEFAULT_MEDIA_SETTINGS);
   const [confirmDeleteChat, setConfirmDeleteChat] = useState<StudioConversationSummary | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [localFeedback, setLocalFeedback] = useState<{
+    message: string;
+    type: 'success' | 'error' | 'info';
+  } | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const notify = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+      if (onToast) {
+        onToast(message, type);
+        return;
+      }
+      setLocalFeedback({ message, type });
+    },
+    [onToast]
+  );
+
+  useEffect(() => {
+    if (!localFeedback) return;
+    const t = window.setTimeout(() => setLocalFeedback(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [localFeedback]);
+
+  const listReqIdRef = useRef(0);
+  const msgReqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (isMock) setDemoMode(true);
+  }, [isMock]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxUrl) setLightboxUrl(null);
+        else if (showRetentionModal) setShowRetentionModal(false);
+      }
+    };
+    if (!lightboxUrl && !showRetentionModal) return;
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxUrl, showRetentionModal]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 180);
@@ -169,6 +252,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   }, [searchQuery]);
 
   const loadConversations = useCallback(async () => {
+    const reqId = ++listReqIdRef.current;
     setLoadingList(true);
     setErrorMsg(null);
     try {
@@ -180,6 +264,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           search: debouncedSearch,
           retention: demoRetention,
         });
+        if (reqId !== listReqIdRef.current) return;
         setConversations(res.conversations);
         setTotalUnopened(res.totalUnopened);
         setTotalMessages(res.totalMessages);
@@ -193,12 +278,17 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         search: debouncedSearch,
         limit: 120,
       });
+      if (reqId !== listReqIdRef.current) return;
       setConversations(res.conversations);
       setTotalUnopened(res.totalUnopened);
       setTotalMessages(res.totalMessages);
       setRetention(res.retention);
+      if (res.mediaSettings) setMediaSettings(res.mediaSettings);
+      setMediaStats(res.mediaStats ?? null);
+      setHistorySyncStatus(res.historySyncStatus ?? null);
       setReadReceiptPolicy(res.readReceiptPolicy);
     } catch (err) {
+      if (reqId !== listReqIdRef.current) return;
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -207,7 +297,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             : 'Gagal memuat arsip Studio.'
       );
     } finally {
-      setLoadingList(false);
+      if (reqId === listReqIdRef.current) setLoadingList(false);
     }
   }, [category, debouncedSearch, demoArchived, demoMessages, demoMode, demoRetention, isEn]);
 
@@ -216,8 +306,12 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
   }, [loadConversations]);
 
   const loadMessagesForChat = useCallback(
-    async (chatId: string, beforeTs?: number) => {
+    async (chatId: string, cursor?: StudioMessageCursor | null) => {
+      const reqId = ++msgReqIdRef.current;
       setLoadingMessages(true);
+      const container = messagesContainerRef.current;
+      const prevScrollHeight = cursor && container ? container.scrollHeight : 0;
+      const prevScrollTop = cursor && container ? container.scrollTop : 0;
       try {
         if (demoMode) {
           const res = buildDemoMessagesResponse({
@@ -225,8 +319,10 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             messages: demoMessages,
             archivedMap: demoArchived,
           });
+          if (reqId !== msgReqIdRef.current) return;
           setMessages(res.messages);
           setHasMoreMessages(false);
+          setNextCursor(null);
           // Mark opened strictly in local Studio demo state (never touches WhatsApp)
           setDemoMessages((prev) =>
             prev.map((m) =>
@@ -240,25 +336,37 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
 
         const res = await controlApiClient.getStudioMessages(chatId, {
           limit: 80,
-          before: beforeTs,
+          before: cursor?.beforeTimestampMs,
+          beforeMessageId: cursor?.beforeMessageId,
         });
-        if (beforeTs) {
+        if (reqId !== msgReqIdRef.current) return;
+        if (cursor) {
           setMessages((prev) => {
             const existing = new Set(prev.map((p) => p.id));
             const older = res.messages.filter((m) => !existing.has(m.id));
             return [...older, ...prev];
           });
+          window.requestAnimationFrame(() => {
+            if (container) {
+              const delta = container.scrollHeight - prevScrollHeight;
+              container.scrollTop = prevScrollTop + Math.max(0, delta);
+            }
+          });
         } else {
+          setBrokenMediaIds({});
           setMessages(res.messages);
           await controlApiClient.openStudioConversation(chatId).catch(() => undefined);
+          if (reqId !== msgReqIdRef.current) return;
           setConversations((prev) =>
             prev.map((c) => (c.chatId === chatId ? { ...c, unopenedCount: 0 } : c))
           );
         }
         setHasMoreMessages(res.hasMore);
+        setNextCursor(res.nextCursor ?? null);
         setReadReceiptPolicy(res.readReceiptPolicy);
       } catch (err) {
-        onToast?.(
+        if (reqId !== msgReqIdRef.current) return;
+        notify(
           err instanceof Error
             ? err.message
             : isEn
@@ -267,10 +375,10 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           'error'
         );
       } finally {
-        setLoadingMessages(false);
+        if (reqId === msgReqIdRef.current) setLoadingMessages(false);
       }
     },
-    [demoArchived, demoMessages, demoMode, isEn, onToast]
+    [demoArchived, demoMessages, demoMode, isEn, notify]
   );
 
   const handleSelectConversation = useCallback(
@@ -301,7 +409,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     const nextArchived = !conv.archived;
     if (demoMode) {
       setDemoArchived((prev) => ({ ...prev, [conv.chatId]: nextArchived }));
-      onToast?.(
+      notify(
         nextArchived
           ? isEn
             ? 'Conversation archived (Preview).'
@@ -316,7 +424,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     try {
       await controlApiClient.setStudioConversationArchived(conv.chatId, nextArchived);
       await loadConversations();
-      onToast?.(
+      notify(
         nextArchived
           ? isEn
             ? 'Conversation moved to Archive.'
@@ -327,7 +435,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         'success'
       );
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Gagal memperbarui arsip.', 'error');
+      notify(err instanceof Error ? err.message : 'Gagal memperbarui arsip.', 'error');
     }
   };
 
@@ -339,7 +447,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         setSelectedChatId(null);
         setMessages([]);
       }
-      onToast?.(isEn ? 'Deleted from Preview inbox.' : 'Dihapus dari inbox Preview.', 'success');
+      notify(isEn ? 'Deleted from Preview inbox.' : 'Dihapus dari inbox Preview.', 'success');
       return;
     }
     try {
@@ -349,12 +457,12 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         setMessages([]);
       }
       await loadConversations();
-      onToast?.(
+      notify(
         isEn ? 'Conversation deleted locally.' : 'Percakapan dihapus dari arsip lokal.',
         'success'
       );
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Gagal menghapus percakapan.', 'error');
+      notify(err instanceof Error ? err.message : 'Gagal menghapus percakapan.', 'error');
     }
   };
 
@@ -364,7 +472,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
       setDemoMessages([]);
       setSelectedChatId(null);
       setMessages([]);
-      onToast?.(isEn ? 'Preview archive cleared.' : 'Arsip Preview dibersihkan.', 'success');
+      notify(isEn ? 'Preview archive cleared.' : 'Arsip Preview dibersihkan.', 'success');
       return;
     }
     try {
@@ -372,9 +480,9 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
       setSelectedChatId(null);
       setMessages([]);
       await loadConversations();
-      onToast?.(isEn ? 'Local archive cleared.' : 'Arsip lokal dibersihkan.', 'success');
+      notify(isEn ? 'Local archive cleared.' : 'Arsip lokal dibersihkan.', 'success');
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Gagal membersihkan arsip.', 'error');
+      notify(err instanceof Error ? err.message : 'Gagal membersihkan arsip.', 'error');
     }
   };
 
@@ -382,35 +490,93 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
     if (demoMode) {
       setDemoRetention(retentionDraft);
       setRetention(retentionDraft);
+      setMediaSettings(mediaSettingsDraft);
       setShowRetentionModal(false);
-      onToast?.(
-        isEn ? 'Retention policy updated (Preview).' : 'Kebijakan retensi diperbarui (Preview).',
+      notify(
+        isEn ? 'Settings updated (Preview).' : 'Pengaturan diperbarui (Preview).',
         'success'
       );
       return;
     }
     try {
-      const res = await controlApiClient.updateStudioRetention(retentionDraft);
-      setRetention(res.retention);
+      const [retRes, mediaRes] = await Promise.all([
+        controlApiClient.updateStudioRetention(retentionDraft),
+        controlApiClient.updateStudioMediaSettings(mediaSettingsDraft),
+      ]);
+      setRetention(retRes.retention);
+      setMediaSettings({
+        ...mediaRes.mediaSettings,
+        allowedMediaKinds: mediaRes.mediaSettings.allowedMediaKinds as StudioMessageKind[],
+      });
       setShowRetentionModal(false);
       await loadConversations();
-      onToast?.(
-        isEn ? 'Retention policy saved.' : 'Kebijakan retensi berhasil disimpan.',
+      notify(
+        isEn ? 'Studio archive settings saved.' : 'Pengaturan arsip Studio berhasil disimpan.',
         'success'
       );
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Gagal menyimpan retensi.', 'error');
+      notify(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
+    }
+  };
+
+  const handleRetryMedia = async (msg: StudioMessageRecord) => {
+    if (demoMode || !selectedChatId) return;
+    setRetryingMediaIds((prev) => ({ ...prev, [msg.id]: true }));
+    try {
+      const res = await controlApiClient.retryStudioMediaDownload(msg.id);
+      if (res.ok) {
+        notify(
+          res.status === 'ALREADY_AVAILABLE'
+            ? isEn
+              ? 'Media is already saved locally.'
+              : 'Media sudah tersimpan secara lokal.'
+            : isEn
+              ? 'Media re-download queued.'
+              : 'Unduhan ulang media masuk antrean.',
+          'success'
+        );
+        window.setTimeout(() => {
+          void loadMessagesForChat(selectedChatId);
+        }, 1200);
+      } else {
+        notify(
+          res.reason || (isEn ? 'Media cannot be retried.' : 'Media tidak dapat diunduh ulang.'),
+          'info'
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal mengulang unduhan media.', 'error');
+    } finally {
+      setRetryingMediaIds((prev) => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
     }
   };
 
   const renderMessageBody = (msg: StudioMessageRecord) => {
-    const mediaUrl = resolveMediaUrl(msg, false);
+    const rawMediaUrl = resolveMediaUrl(msg, false);
+    const mediaUrl = rawMediaUrl && !brokenMediaIds[msg.id] ? rawMediaUrl : null;
     const downloadUrl = resolveMediaUrl(msg, true);
     const isMedia = isMessageKindMedia(msg.messageKind);
     const sizeText = formatFileSize(msg.mediaSizeBytes);
+    const canRetryMedia =
+      !demoMode &&
+      isMedia &&
+      !msg.isViewOnce &&
+      (msg.mediaDownloadStatus === 'FAILED' || msg.mediaDownloadStatus === 'SKIPPED');
+    const isRetrying = Boolean(retryingMediaIds[msg.id]);
 
     return (
       <div className="space-y-1.5">
+        {msg.revokedAtMs && (
+          <div className="text-[11px] italic text-amber-700 dark:text-amber-300">
+            {isEn
+              ? 'Deleted on WhatsApp · Local copy preserved'
+              : 'Dihapus di WhatsApp · Salinan lokal dipertahankan'}
+          </div>
+        )}
         {msg.quoted && (
           <div className="rounded-lg bg-black/[0.06] dark:bg-white/[0.07] px-2.5 py-1.5 text-[12px] text-[var(--md-on-surface-variant)]">
             <span className="font-semibold text-[var(--md-primary)]">
@@ -438,6 +604,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
               alt={msg.caption || msg.mediaFileName || 'Image'}
               className="max-h-72 w-full object-cover"
               loading="lazy"
+              onError={() => setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))}
             />
           </button>
         )}
@@ -448,6 +615,7 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             alt="Sticker"
             className="h-28 w-28 object-contain"
             loading="lazy"
+            onError={() => setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))}
           />
         )}
 
@@ -532,19 +700,34 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                 {sizeText ? ` · ${sizeText}` : ''}
               </p>
               <p className="text-[var(--md-on-surface-variant)]">
-                {msg.mediaUnavailableReason ||
-                  (msg.mediaAvailability === 'PENDING'
-                    ? isEn
-                      ? 'Waiting for local media capture or RVO recovery.'
-                      : 'Menunggu tangkapan media lokal atau pemulihan RVO.'
-                    : msg.mediaAvailability === 'EXPIRED'
+                {brokenMediaIds[msg.id]
+                  ? isEn
+                    ? 'Failed to load image/media preview from local storage.'
+                    : 'Gagal memuat pratinjau media dari penyimpanan lokal.'
+                  : msg.mediaUnavailableReason ||
+                    (msg.mediaAvailability === 'PENDING'
                       ? isEn
-                        ? 'Media expired and is no longer stored locally.'
-                        : 'Media sudah kedaluwarsa dan tidak tersimpan secara lokal.'
-                      : isEn
-                        ? 'Media unavailable in local storage.'
-                        : 'Media tidak tersedia di penyimpanan lokal.')}
+                        ? 'Downloading media into local archive...'
+                        : 'Mengunduh media ke arsip lokal...'
+                      : msg.mediaAvailability === 'EXPIRED'
+                        ? isEn
+                          ? 'Media expired and is no longer stored locally.'
+                          : 'Media sudah kedaluwarsa dan tidak tersimpan secara lokal.'
+                        : isEn
+                          ? 'Media unavailable in local storage.'
+                          : 'Media tidak tersedia di penyimpanan lokal.')}
               </p>
+              {canRetryMedia && (
+                <button
+                  type="button"
+                  disabled={isRetrying}
+                  onClick={() => void handleRetryMedia(msg)}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-[var(--md-primary)]/40 px-2 py-1 text-[11px] font-semibold text-[var(--md-primary)] hover:bg-[var(--md-primary)]/10 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${isRetrying ? 'animate-spin' : ''}`} />
+                  <span>{isEn ? 'Retry download' : 'Coba unduh ulang'}</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -656,10 +839,11 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
             type="button"
             onClick={() => {
               setRetentionDraft(retention);
+              setMediaSettingsDraft(mediaSettings);
               setShowRetentionModal(true);
             }}
             className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl border border-[var(--md-outline-variant)]/60 text-[var(--md-on-surface-variant)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-            title={isEn ? 'Retention settings' : 'Pengaturan retensi'}
+            title={isEn ? 'Archive & media settings' : 'Pengaturan arsip & media'}
           >
             <Settings2 className="h-4 w-4" />
           </button>
@@ -674,6 +858,29 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
           </button>
         </div>
       </div>
+
+      {localFeedback && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[12px] ${
+            localFeedback.type === 'error'
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+              : localFeedback.type === 'success'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                : 'border-[var(--md-primary)]/35 bg-[var(--md-primary)]/10 text-[var(--md-on-surface)]'
+          }`}
+        >
+          <span>{localFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setLocalFeedback(null)}
+            className="shrink-0 opacity-75 hover:opacity-100"
+            aria-label={isEn ? 'Dismiss notice' : 'Tutup notifikasi'}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {demoMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--md-primary)]/30 bg-[var(--md-primary)]/[0.07] px-3.5 py-2 text-[12px] text-[var(--md-on-surface)]">
@@ -927,13 +1134,25 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
               </div>
 
               {/* Messages stream */}
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
+              <div
+                ref={messagesContainerRef}
+                className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4"
+              >
                 {hasMoreMessages && messages.length > 0 && selectedChatId && (
                   <div className="flex justify-center pb-1">
                     <button
                       type="button"
-                      onClick={() => void loadMessagesForChat(selectedChatId, messages[0].timestampMs)}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--md-outline-variant)]/50 px-3 text-[12px] font-medium text-[var(--md-on-surface-variant)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      disabled={loadingMessages}
+                      onClick={() =>
+                        void loadMessagesForChat(
+                          selectedChatId,
+                          nextCursor ?? {
+                            beforeTimestampMs: messages[0].timestampMs,
+                            beforeMessageId: messages[0].messageId,
+                          }
+                        )
+                      }
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--md-outline-variant)]/50 px-3 text-[12px] font-medium text-[var(--md-on-surface-variant)] hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
                     >
                       <ChevronDown className="h-3.5 w-3.5 rotate-180" />
                       <span>{isEn ? 'Load older messages' : 'Muat pesan sebelumnya'}</span>
@@ -946,36 +1165,61 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                     {isEn ? 'Loading messages...' : 'Memuat pesan...'}
                   </div>
                 ) : (
-                  messages.map((msg) => {
+                  messages.map((msg, idx) => {
                     const isOut = msg.direction === 'OUTGOING';
+                    const currKey = getDateKey(msg.timestampMs);
+                    const prevKey = idx > 0 ? getDateKey(messages[idx - 1].timestampMs) : '';
+                    const showDateDivider = idx === 0 || currKey !== prevKey;
                     return (
-                      <div
-                        key={msg.id}
-                        className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}
-                      >
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[74%] ${
-                            isOut
-                              ? 'bg-[var(--md-primary)]/14 text-[var(--md-on-surface)]'
-                              : 'border border-[var(--md-outline-variant)]/35 bg-[var(--md-surface)]/85 text-[var(--md-on-surface)]'
-                          }`}
-                        >
-                          {activeConversation?.chatType === 'GROUP' && !isOut && (
-                            <p className="mb-1 text-[11.5px] font-semibold text-[var(--md-primary)]">
-                              {msg.senderName}
-                            </p>
-                          )}
-                          {renderMessageBody(msg)}
-                          <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-[var(--md-on-surface-variant)] tabular-nums">
-                            <span>{formatClock(msg.timestampMs)}</span>
-                            {!isOut && (
-                              <span>
-                                · {isEn ? 'Local copy' : 'Salinan lokal'}
-                              </span>
+                      <React.Fragment key={msg.id}>
+                        {showDateDivider && (
+                          <div className="my-3 flex justify-center">
+                            <span className="rounded-full border border-[var(--md-outline-variant)]/40 bg-[var(--md-surface)]/80 px-3 py-1 text-[11px] font-medium text-[var(--md-on-surface-variant)] backdrop-blur-sm">
+                              {formatDateSeparator(msg.timestampMs, isEn)}
+                            </span>
+                          </div>
+                        )}
+                        <div className={`flex ${isOut ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[74%] ${
+                              isOut
+                                ? 'bg-[var(--md-primary)]/14 text-[var(--md-on-surface)]'
+                                : 'border border-[var(--md-outline-variant)]/35 bg-[var(--md-surface)]/85 text-[var(--md-on-surface)]'
+                            }`}
+                          >
+                            {activeConversation?.chatType === 'GROUP' && !isOut && (
+                              <p className="mb-1 text-[11.5px] font-semibold text-[var(--md-primary)]">
+                                {msg.senderName}
+                              </p>
                             )}
+                            {renderMessageBody(msg)}
+                            {msg.reactions && msg.reactions.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1">
+                                {msg.reactions.map((rx, rIdx) => (
+                                  <span
+                                    key={`${rx.senderId}-${rIdx}`}
+                                    className="inline-flex items-center rounded-full border border-[var(--md-outline-variant)]/40 bg-black/[0.04] px-1.5 py-0.5 text-[11px] dark:bg-white/[0.06]"
+                                    title={rx.senderName || rx.senderId}
+                                  >
+                                    {rx.emoji}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-[var(--md-on-surface-variant)] tabular-nums">
+                              {msg.editedAtMs && (
+                                <span className="italic">{isEn ? 'edited' : 'diedit'}</span>
+                              )}
+                              <span>{formatClock(msg.timestampMs)}</span>
+                              {!isOut && (
+                                <span>
+                                  · {isEn ? 'Local copy' : 'Salinan lokal'}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      </React.Fragment>
                     );
                   })
                 )}
@@ -1027,9 +1271,13 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
+          onClick={() => setShowRetentionModal(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
         >
-          <div className="lg-card w-full max-w-md space-y-4 rounded-2xl p-5">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="lg-card w-full max-w-md space-y-4 rounded-2xl p-5"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-[16px] font-bold text-[var(--md-on-surface)]">
                 {isEn ? 'Studio Retention & Cleanup' : 'Retensi & Pembersihan Studio'}
@@ -1098,6 +1346,115 @@ export const StudioInboxView: React.FC<StudioInboxViewProps> = ({
                   className="min-h-[40px] w-full rounded-xl border border-[var(--md-outline-variant)]/60 bg-transparent px-3 text-[13px] tabular-nums"
                 />
               </label>
+            </div>
+
+            {/* Auto-archive normal media controls */}
+            <div className="space-y-3 border-t border-[var(--md-outline-variant)]/35 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[13px] font-semibold text-[var(--md-on-surface)]">
+                    {isEn ? 'Auto-archive normal media' : 'Arsip otomatis media normal'}
+                  </p>
+                  <p className="text-[11px] text-[var(--md-on-surface-variant)]">
+                    {isEn
+                      ? 'Save incoming/outgoing photos, videos, audio, stickers & docs locally.'
+                      : 'Simpan otomatis foto, video, audio, stiker & dokumen ke arsip lokal.'}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={mediaSettingsDraft.autoDownloadMedia}
+                  onChange={(e) =>
+                    setMediaSettingsDraft((prev) => ({
+                      ...prev,
+                      autoDownloadMedia: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-[var(--md-primary)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 text-[12px]">
+                  <span className="text-[var(--md-on-surface-variant)]">
+                    {isEn ? 'Max file (MB)' : 'Maks file (MB)'}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={mediaSettingsDraft.maxMediaFileSizeMb}
+                    onChange={(e) =>
+                      setMediaSettingsDraft((prev) => ({
+                        ...prev,
+                        maxMediaFileSizeMb: Number(e.target.value) || 15,
+                      }))
+                    }
+                    className="min-h-[38px] w-full rounded-xl border border-[var(--md-outline-variant)]/60 bg-transparent px-3 text-[13px] tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1 text-[12px]">
+                  <span className="text-[var(--md-on-surface-variant)]">
+                    {isEn ? 'Max storage (MB)' : 'Batas storage (MB)'}
+                  </span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={2048}
+                    value={mediaSettingsDraft.maxMediaStorageMb}
+                    onChange={(e) =>
+                      setMediaSettingsDraft((prev) => ({
+                        ...prev,
+                        maxMediaStorageMb: Number(e.target.value) || 150,
+                      }))
+                    }
+                    className="min-h-[38px] w-full rounded-xl border border-[var(--md-outline-variant)]/60 bg-transparent px-3 text-[13px] tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(['IMAGE', 'VIDEO', 'GIF', 'AUDIO', 'VOICE_NOTE', 'DOCUMENT', 'STICKER'] as StudioMessageKind[]).map(
+                  (kind) => {
+                    const active = mediaSettingsDraft.allowedMediaKinds.includes(kind);
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() =>
+                          setMediaSettingsDraft((prev) => ({
+                            ...prev,
+                            allowedMediaKinds: active
+                              ? prev.allowedMediaKinds.filter((k) => k !== kind)
+                              : [...prev.allowedMediaKinds, kind],
+                          }))
+                        }
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--md-primary)] bg-[var(--md-primary)]/12 text-[var(--md-primary)]'
+                            : 'border-[var(--md-outline-variant)]/50 text-[var(--md-on-surface-variant)]'
+                        }`}
+                      >
+                        {kind.replace('_', ' ')}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+
+              {mediaStats && (
+                <p className="text-[11px] text-[var(--md-on-surface-variant)] tabular-nums">
+                  {isEn ? 'Storage used' : 'Penyimpanan terpakai'}: {formatFileSize(mediaStats.usedBytes) || '0 B'} ·{' '}
+                  {mediaStats.savedCount} {isEn ? 'saved' : 'tersimpan'} · {mediaStats.queuedCount}{' '}
+                  {isEn ? 'queued' : 'antre'} · {mediaStats.failedCount} {isEn ? 'failed' : 'gagal'}
+                </p>
+              )}
+
+              {historySyncStatus && (
+                <p className="text-[11px] text-[var(--md-on-surface-variant)]">
+                  {historySyncStatus.note}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">

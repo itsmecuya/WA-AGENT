@@ -1,12 +1,12 @@
 {
   "enabled": true,
-  "version": "1.2.0",
-  "badge": "CUYARA CORE · PLATFORM OTOMASI WHATSAPP",
-  "title": "Selamat Datang di CUYARA Core",
-  "message": "CUYARA Core merupakan platform inti otomasi WhatsApp dengan isolasi penyimpanan mandiri, manajemen multi-bot, fitur otomatisasi, kecerdasan buatan Gemini, pengelolaan media, dan kontrol runtime dalam satu aplikasi Android.",
+  "version": "1.0.0",
+  "badge": "WA AGENT · PLATFORM OTOMASI WHATSAPP",
+  "title": "Selamat Datang di WA AGENT",
+  "message": "WA AGENT merupakan platform otomasi WhatsApp dengan isolasi penyimpanan mandiri, manajemen multi-bot, fitur otomatisasi, kecerdasan buatan Gemini, pengelolaan media, dan kontrol runtime dalam satu aplikasi Android.",
   "imagePath": "assets/welcome-banner.jpg",
   "ctaLabel": "Cek Update",
   "ctaUrl": "https://github.com/itsmecuya/CUYARA-Core/releases",
-  "latestAppVersion": "1.2.0",
-  "latestAppVersionCode": 3
+  "latestAppVersion": "1.0.0",
+  "latestAppVersionCode": 1
 }

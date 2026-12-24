@@ -169,7 +169,7 @@ jobs:
 
           DEBUG_PKG_ID=$("$AAPT2" dump packagename "$APK_PATH")
           echo "Debug package ID: $DEBUG_PKG_ID"
-          test "$DEBUG_PKG_ID" = "com.cuyara.core.debug"
+          test "$DEBUG_PKG_ID" = "wa.agent.cuya.debug"
 
           unzip -l "$APK_PATH" | grep -q "assets/bot-runtime/server-bundle.cjs"
           unzip -l "$APK_PATH" | grep -q "assets/web/index.html"

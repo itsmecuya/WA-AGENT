@@ -579,7 +579,7 @@ export function mergeVersionWithWelcomeFallback(
 export function buildDefaultWelcomeConfig(): GitHubWelcomeConfig {
   return {
     enabled: true,
-    version: '1.2.0',
+    version: '1.0.0',
     badge: 'WA AGENT · PLATFORM OTOMASI WHATSAPP',
     title: 'Selamat Datang di WA AGENT',
     message:

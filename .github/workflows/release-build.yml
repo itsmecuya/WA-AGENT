@@ -219,7 +219,7 @@ jobs:
           fi
           PKG_ID=$("$AAPT2" dump packagename "$RELEASE_APK")
           echo "Release package ID: $PKG_ID"
-          test "$PKG_ID" = "com.cuyara.core"
+          test "$PKG_ID" = "wa.agent.cuya"
           ! unzip -l "$RELEASE_APK" | grep -iE "\.(jks|keystore|p12|pfx|pem|key|pk8|mobileprovision)$|keystore\.properties|signing\.properties|local\.properties"
 
           unzip -l "$RELEASE_APK" | grep -q "assets/bot-runtime/server-bundle.cjs"

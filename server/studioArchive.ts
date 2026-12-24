@@ -1,10 +1,16 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { jidNormalizedUser, type WAMessage, type proto } from '@whiskeysockets/baileys';
 import { resolveSafeSubpath, type ConfigManager } from './configManager.ts';
 import type { ContactManager } from './contactManager.ts';
 import { isGroupTransportJid } from './groupIdentity.ts';
-import { maskPhoneNumber, normalizePhoneDigits, type StructuredBotLogger } from './logger.ts';
+import {
+  maskPhoneNumber,
+  normalizePhoneDigits,
+  sanitizeLogText,
+  type StructuredBotLogger,
+} from './logger.ts';
 import {
   extractMessageSummary,
   isNonPersonJid,
@@ -21,22 +27,44 @@ import type {
   StudioConversationSummary,
   StudioConversationsResponse,
   StudioFilterCategory,
+  StudioHistorySyncStatus,
   StudioLocationPayload,
+  StudioMediaArchiveSettings,
   StudioMediaAvailability,
+  StudioMediaDownloadStatus,
+  StudioMediaStorageStats,
   StudioMessageKind,
   StudioMessageRecord,
   StudioMessagesResponse,
   StudioQuotedRef,
+  StudioReaction,
   StudioReadReceiptPolicy,
   StudioRetentionPolicy,
 } from './types.ts';
 
-export const STUDIO_ARCHIVE_SCHEMA_VERSION = 1;
+export const STUDIO_ARCHIVE_SCHEMA_VERSION = 2;
 
 export const DEFAULT_STUDIO_RETENTION: StudioRetentionPolicy = {
   maxMessagesPerChat: 250,
   maxConversations: 200,
   maxAgeDays: 90,
+};
+
+export const ALL_ARCHIVABLE_MEDIA_KINDS: StudioMessageKind[] = [
+  'IMAGE',
+  'VIDEO',
+  'GIF',
+  'AUDIO',
+  'VOICE_NOTE',
+  'DOCUMENT',
+  'STICKER',
+];
+
+export const DEFAULT_STUDIO_MEDIA_SETTINGS: StudioMediaArchiveSettings = {
+  autoDownloadMedia: true,
+  maxMediaFileSizeMb: 15,
+  maxMediaStorageMb: 150,
+  allowedMediaKinds: [...ALL_ARCHIVABLE_MEDIA_KINDS],
 };
 
 interface PersistedConversationMeta {
@@ -53,6 +81,11 @@ interface PersistedStudioArchive {
   schemaVersion: number;
   botId: string;
   retention: StudioRetentionPolicy;
+  mediaSettings?: StudioMediaArchiveSettings;
+  historySync?: {
+    lastSyncedAtMs?: number;
+    syncedMessageCount?: number;
+  };
   conversations: Record<string, PersistedConversationMeta>;
   messages: StudioMessageRecord[];
   updatedAtMs: number;
@@ -63,10 +96,47 @@ export interface StudioArchiveCallbacks {
   getCapturedMediaById?: (id: string) => CapturedStatusMedia | null;
   getAutoReadChatEnabled?: () => boolean;
   getGroupSubject?: (groupJid: string) => string | undefined;
+  /** Optional download tuning for deterministic automated tests. */
+  mediaDownloadTimeoutMs?: number;
+  mediaDownloadMaxAttempts?: number;
+  mediaDownloadRetryDelayMs?: number;
+  mediaDownloadConcurrency?: number;
+  fullHistorySyncEnabled?: boolean;
 }
 
+export type StudioMediaDownloadFn = (msg: WAMessage) => Promise<Buffer>;
+
 const ALLOWED_MEDIA_MIME_RE =
-  /^(image\/(jpeg|jpg|png|webp|gif)|video\/(mp4|webm|3gpp|quicktime)|audio\/(ogg|mpeg|mp4|aac|wav|webm)|application\/(pdf|vnd\.openxmlformats-officedocument\.[a-z0-9.+-]+|vnd\.ms-[a-z0-9.+-]+|msword|zip|x-zip-compressed|json|text\/plain)|text\/plain)/i;
+  /^(image\/(jpeg|jpg|png|webp|gif)|video\/(mp4|webm|3gpp|quicktime)|audio\/(ogg|mpeg|mp4|aac|wav|webm|opus)|application\/(pdf|vnd\.openxmlformats-officedocument\.[a-z0-9.+-]+|vnd\.ms-[a-z0-9.+-]+|msword|zip|x-zip-compressed|json|octet-stream)|text\/plain)$/i;
+
+const DANGEROUS_TEXT_SNIFF_RE =
+  /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<script\b|<svg\b|<\?xml\b)/i;
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/3gpp': '.3gp',
+  'video/quicktime': '.mov',
+  'audio/ogg': '.ogg',
+  'audio/opus': '.opus',
+  'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/aac': '.aac',
+  'audio/wav': '.wav',
+  'audio/webm': '.weba',
+  'application/pdf': '.pdf',
+  'application/zip': '.zip',
+  'application/x-zip-compressed': '.zip',
+  'application/json': '.json',
+  'text/plain': '.txt',
+};
+
+const MAX_RECENT_DOWNLOADABLE_CACHE = 120;
 
 function safeIdToken(raw: string): string {
   return String(raw ?? '')
@@ -104,6 +174,214 @@ function sanitizeDisplayName(raw: string | null | undefined, fallback: string): 
   if (!clean) return fallback;
   if (/@(lid|s\.whatsapp\.net|g\.us|broadcast|newsletter)$/i.test(clean)) return fallback;
   return clean.slice(0, 80);
+}
+
+function normalizeBaseMime(raw: string | null | undefined): string {
+  const cleaned = String(raw ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  return cleaned === 'image/jpg' ? 'image/jpeg' : cleaned;
+}
+
+/**
+ * Inspects file magic bytes to detect real media type and reject spoofed HTML/SVG/XML payloads.
+ */
+export function detectMimeFromMagicBytes(buffer: Buffer): string | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
+
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // GIF: GIF87a / GIF89a
+  if (buffer.length >= 6) {
+    const ascii6 = buffer.subarray(0, 6).toString('ascii');
+    if (ascii6 === 'GIF87a' || ascii6 === 'GIF89a') return 'image/gif';
+  }
+  // RIFF container: WEBP / WAV
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF') {
+    const form = buffer.subarray(8, 12).toString('ascii');
+    if (form === 'WEBP') return 'image/webp';
+    if (form === 'WAVE') return 'audio/wav';
+  }
+  // ISO BMFF (ftyp): MP4 / M4A / MOV / 3GP
+  if (buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (brand.startsWith('qt')) return 'video/quicktime';
+    if (brand.startsWith('3gp')) return 'video/3gpp';
+    if (brand.startsWith('m4a') || brand.startsWith('m4b')) return 'audio/mp4';
+    return 'video/mp4';
+  }
+  // EBML (WebM)
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return 'video/webm';
+  }
+  // OGG
+  if (buffer.subarray(0, 4).toString('ascii') === 'OggS') {
+    return 'audio/ogg';
+  }
+  // MP3 (ID3 tag or MPEG sync)
+  if (
+    buffer.subarray(0, 3).toString('ascii') === 'ID3' ||
+    (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+  ) {
+    return 'audio/mpeg';
+  }
+  // PDF: %PDF-
+  if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return 'application/pdf';
+  }
+  // ZIP / OOXML: PK\x03\x04 or PK\x05\x06 or PK\x07\x08
+  if (
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
+      (buffer[2] === 0x05 && buffer[3] === 0x06) ||
+      (buffer[2] === 0x07 && buffer[3] === 0x08))
+  ) {
+    return 'application/zip';
+  }
+  return null;
+}
+
+export function detectAndValidateStudioMediaMime(
+  buffer: Buffer,
+  declaredMime?: string | null,
+  kind?: StudioMessageKind
+): { ok: true; mimeType: string; extension: string } | { ok: false; code: string; reason: string } {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return { ok: false, code: 'EMPTY_BUFFER', reason: 'Buffer media kosong.' };
+  }
+
+  const normalizedDeclared = normalizeBaseMime(declaredMime) || 'application/octet-stream';
+  const headText = buffer.subarray(0, Math.min(256, buffer.length)).toString('utf8');
+  const looksLikeActiveMarkup = DANGEROUS_TEXT_SNIFF_RE.test(headText);
+  const detected = detectMimeFromMagicBytes(buffer);
+
+  // Never allow HTML/SVG/XML/script markup disguised as image/video/audio
+  if (
+    looksLikeActiveMarkup &&
+    (normalizedDeclared.startsWith('image/') ||
+      normalizedDeclared.startsWith('video/') ||
+      normalizedDeclared.startsWith('audio/') ||
+      kind === 'IMAGE' ||
+      kind === 'VIDEO' ||
+      kind === 'GIF' ||
+      kind === 'AUDIO' ||
+      kind === 'VOICE_NOTE' ||
+      kind === 'STICKER')
+  ) {
+    return {
+      ok: false,
+      code: 'MIME_MISMATCH',
+      reason: 'Isi file tidak cocok dengan tipe media yang diklaim (indikasi markup/SVG/HTML).',
+    };
+  }
+
+  // Reject HTML/SVG even for documents unless explicitly saved as text/plain
+  if (
+    /^(image\/svg\+xml|text\/html|application\/xhtml\+xml|application\/javascript|text\/javascript)$/i.test(
+      normalizedDeclared
+    )
+  ) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_MIME',
+      reason: 'Tipe file tidak diizinkan untuk pratinjau lokal Studio.',
+    };
+  }
+
+  let effectiveMime = normalizedDeclared;
+  if (detected) {
+    if (normalizedDeclared === 'application/octet-stream' || !normalizedDeclared) {
+      effectiveMime = detected;
+    } else if (normalizedDeclared.startsWith('image/') && !detected.startsWith('image/')) {
+      return {
+        ok: false,
+        code: 'MIME_MISMATCH',
+        reason: 'Signature file tidak cocok dengan format gambar.',
+      };
+    } else if (
+      normalizedDeclared.startsWith('video/') &&
+      !detected.startsWith('video/') &&
+      !detected.startsWith('audio/')
+    ) {
+      return {
+        ok: false,
+        code: 'MIME_MISMATCH',
+        reason: 'Signature file tidak cocok dengan format video.',
+      };
+    } else if (
+      normalizedDeclared.startsWith('audio/') &&
+      !detected.startsWith('audio/') &&
+      detected !== 'video/mp4' &&
+      detected !== 'video/webm'
+    ) {
+      return {
+        ok: false,
+        code: 'MIME_MISMATCH',
+        reason: 'Signature file tidak cocok dengan format audio.',
+      };
+    } else if (normalizedDeclared.startsWith('application/vnd.openxmlformats-officedocument.') && detected === 'application/zip') {
+      // OOXML documents (.docx/.xlsx/.pptx) are valid ZIP containers; preserve declared MIME.
+      effectiveMime = normalizedDeclared;
+    } else if (
+      normalizedDeclared === 'image/jpeg' ||
+      normalizedDeclared === 'image/png' ||
+      normalizedDeclared === 'image/webp' ||
+      normalizedDeclared === 'image/gif'
+    ) {
+      effectiveMime = detected;
+    } else if (normalizedDeclared === 'video/mp4' || normalizedDeclared === 'audio/ogg' || normalizedDeclared === 'audio/mpeg') {
+      effectiveMime = normalizedDeclared;
+    }
+  } else if (
+    kind === 'IMAGE' ||
+    kind === 'STICKER' ||
+    normalizedDeclared.startsWith('image/')
+  ) {
+    // Require recognized magic bytes for images/stickers to avoid serving invalid/spoofed files inline.
+    return {
+      ok: false,
+      code: 'INVALID_MEDIA_BYTES',
+      reason: 'Format gambar tidak dapat diverifikasi dari byte file.',
+    };
+  }
+
+  if (!ALLOWED_MEDIA_MIME_RE.test(effectiveMime)) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_MIME',
+      reason: `Tipe MIME tidak didukung (${effectiveMime}).`,
+    };
+  }
+
+  const ext =
+    MIME_TO_EXT[effectiveMime] ||
+    (effectiveMime.startsWith('application/vnd.openxmlformats-officedocument.wordprocessingml')
+      ? '.docx'
+      : effectiveMime.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml')
+        ? '.xlsx'
+        : effectiveMime.startsWith('application/vnd.openxmlformats-officedocument.presentationml')
+          ? '.pptx'
+          : '.bin');
+
+  return { ok: true, mimeType: effectiveMime, extension: ext };
 }
 
 function parseVcardPhone(vcard: string | undefined): string | undefined {
@@ -193,6 +471,8 @@ function extractQuotedRef(rawMessage: proto.IMessage | null | undefined): Studio
     'documentMessage',
     'stickerMessage',
     'audioMessage',
+    'locationMessage',
+    'contactMessage',
   ];
   for (const key of keys) {
     const node = rec[key] as { contextInfo?: Record<string, unknown> } | undefined;
@@ -211,7 +491,7 @@ function extractQuotedRef(rawMessage: proto.IMessage | null | undefined): Studio
       return {
         stanzaId,
         participant,
-        text: qSummary.text ? qSummary.text.slice(0, 240) : undefined,
+        text: qSummary.text ? qSummary.text.slice(0, 400) : undefined,
         messageKind: qKind,
       };
     }
@@ -220,7 +500,27 @@ function extractQuotedRef(rawMessage: proto.IMessage | null | undefined): Studio
   return undefined;
 }
 
+function hasDownloadableMediaPayload(unwrapped: proto.IMessage | null | undefined): boolean {
+  if (!unwrapped || typeof unwrapped !== 'object') return false;
+  const mediaObj =
+    unwrapped.imageMessage ??
+    unwrapped.videoMessage ??
+    unwrapped.ptvMessage ??
+    unwrapped.audioMessage ??
+    unwrapped.stickerMessage ??
+    unwrapped.documentMessage;
+  if (!mediaObj) return false;
+  const m = mediaObj as { mediaKey?: Uint8Array | string | null; directPath?: string | null; url?: string | null };
+  const hasKey =
+    (m.mediaKey instanceof Uint8Array && m.mediaKey.byteLength > 0) ||
+    (typeof m.mediaKey === 'string' && m.mediaKey.trim().length > 0);
+  const hasPath = typeof m.directPath === 'string' && m.directPath.trim().length > 0;
+  const hasUrl = typeof m.url === 'string' && m.url.trim().length > 0;
+  return hasKey || hasPath || hasUrl;
+}
+
 function formatPreviewText(record: StudioMessageRecord): string {
+  if (record.revokedAtMs) return 'Pesan telah dihapus di WhatsApp';
   const cap = (record.caption || '').trim();
   const txt = (record.textContent || '').trim();
   switch (record.messageKind) {
@@ -249,7 +549,7 @@ function formatPreviewText(record: StudioMessageRecord): string {
   }
 }
 
-function isMediaKind(kind: StudioMessageKind): boolean {
+export function isStudioMediaKind(kind: StudioMessageKind): boolean {
   return (
     kind === 'IMAGE' ||
     kind === 'VIDEO' ||
@@ -282,6 +582,107 @@ function clampRetention(raw?: Partial<StudioRetentionPolicy>): StudioRetentionPo
   };
 }
 
+function clampMediaSettings(raw?: Partial<StudioMediaArchiveSettings>): StudioMediaArchiveSettings {
+  const autoDownloadMedia =
+    typeof raw?.autoDownloadMedia === 'boolean'
+      ? raw.autoDownloadMedia
+      : DEFAULT_STUDIO_MEDIA_SETTINGS.autoDownloadMedia;
+  const maxFileMb = Number(raw?.maxMediaFileSizeMb);
+  const maxStorageMb = Number(raw?.maxMediaStorageMb);
+  const allowedSet = new Set<StudioMessageKind>(ALL_ARCHIVABLE_MEDIA_KINDS);
+  const rawKinds = Array.isArray(raw?.allowedMediaKinds) ? raw.allowedMediaKinds : null;
+  const filteredKinds = rawKinds
+    ? Array.from(new Set(rawKinds.filter((k): k is StudioMessageKind => allowedSet.has(k))))
+    : [...DEFAULT_STUDIO_MEDIA_SETTINGS.allowedMediaKinds];
+
+  return {
+    autoDownloadMedia,
+    maxMediaFileSizeMb:
+      Number.isFinite(maxFileMb) && maxFileMb >= 1
+        ? Math.min(100, Math.floor(maxFileMb))
+        : DEFAULT_STUDIO_MEDIA_SETTINGS.maxMediaFileSizeMb,
+    maxMediaStorageMb:
+      Number.isFinite(maxStorageMb) && maxStorageMb >= 10
+        ? Math.min(2048, Math.floor(maxStorageMb))
+        : DEFAULT_STUDIO_MEDIA_SETTINGS.maxMediaStorageMb,
+    allowedMediaKinds: filteredKinds,
+  };
+}
+
+function classifyDownloadError(err: unknown): { code: string; permanent: boolean; message: string } {
+  const raw = sanitizeLogText(err instanceof Error ? err.message : String(err || 'Download failed'));
+  const lower = raw.toLowerCase();
+  if (lower.includes('timeout')) {
+    return { code: 'DOWNLOAD_TIMEOUT', permanent: false, message: 'Batas waktu unduhan media habis.' };
+  }
+  if (lower.includes('401') || lower.includes('unauthorized')) {
+    return { code: 'HTTP_401', permanent: true, message: 'Media tidak dapat diakses (401).' };
+  }
+  if (lower.includes('403') || lower.includes('forbidden')) {
+    return { code: 'HTTP_403', permanent: true, message: 'Akses media ditolak oleh server (403).' };
+  }
+  if (lower.includes('404') || lower.includes('not found')) {
+    return { code: 'HTTP_404', permanent: true, message: 'Media tidak ditemukan di server WhatsApp (404).' };
+  }
+  if (lower.includes('410') || lower.includes('gone') || lower.includes('expired')) {
+    return { code: 'MEDIA_EXPIRED', permanent: true, message: 'Media sudah kedaluwarsa di server WhatsApp.' };
+  }
+  if (lower.includes('empty')) {
+    return { code: 'EMPTY_MEDIA', permanent: true, message: 'File media yang diterima kosong.' };
+  }
+  return { code: 'DOWNLOAD_FAILED', permanent: false, message: 'Gagal mengunduh media ke arsip lokal.' };
+}
+
+function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Media download timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function defaultExtensionForKind(kind: StudioMessageKind, mimeType?: string): string {
+  const base = normalizeBaseMime(mimeType);
+  if (base && MIME_TO_EXT[base]) return MIME_TO_EXT[base];
+  switch (kind) {
+    case 'IMAGE':
+      return '.jpg';
+    case 'VIDEO':
+    case 'GIF':
+      return '.mp4';
+    case 'AUDIO':
+    case 'VOICE_NOTE':
+      return '.ogg';
+    case 'STICKER':
+      return '.webp';
+    default:
+      return '.bin';
+  }
+}
+
+interface MediaDownloadJob {
+  recordId: string;
+  chatId: string;
+  messageId: string;
+  msg: WAMessage;
+  downloader: StudioMediaDownloadFn;
+  declaredMime: string;
+  fileName?: string;
+  kind: StudioMessageKind;
+  force?: boolean;
+}
+
 /**
  * Local read-only conversation mirror/archive for WA AGENT Studio / Inbox.
  *
@@ -293,17 +694,36 @@ function clampRetention(raw?: Partial<StudioRetentionPolicy>): StudioRetentionPo
 export class StudioArchiveStore {
   private readonly archivePath: string;
   private readonly studioMediaDir: string;
+  private readonly studioBlobsDir: string;
   private readonly configManager: ConfigManager;
   private readonly contactManager: ContactManager;
   private readonly logger: StructuredBotLogger;
   private readonly callbacks: StudioArchiveCallbacks;
 
   private retention: StudioRetentionPolicy = { ...DEFAULT_STUDIO_RETENTION };
+  private mediaSettings: StudioMediaArchiveSettings = { ...DEFAULT_STUDIO_MEDIA_SETTINGS };
   private conversations = new Map<string, PersistedConversationMeta>();
   private messagesById = new Map<string, StudioMessageRecord>();
   private updatedAtMs = Date.now();
+  private lastSyncedAtMs: number | undefined;
+  private syncedMessageCount = 0;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
+  private disposed = false;
+
+  // Normal-media download queue (bounded concurrency, retry backoff, in-memory only raw msgs)
+  private readonly maxConcurrentDownloads: number;
+  private readonly downloadTimeoutMs: number;
+  private readonly downloadMaxAttempts: number;
+  private readonly downloadRetryDelayMs: number;
+  private readonly pendingQueue: MediaDownloadJob[] = [];
+  private readonly inFlightDownloads = new Set<string>();
+  private activeDownloadWorkers = 0;
+  private readonly recentDownloadableMessages = new Map<
+    string,
+    { msg: WAMessage; declaredMime: string; fileName?: string; kind: StudioMessageKind }
+  >();
+  private defaultMediaDownloader: StudioMediaDownloadFn | null = null;
 
   constructor(
     storageRootDir: string,
@@ -316,10 +736,15 @@ export class StudioArchiveStore {
     fs.mkdirSync(resolvedRoot, { recursive: true });
     this.archivePath = resolveSafeSubpath(resolvedRoot, 'studio_archive.json');
     this.studioMediaDir = resolveSafeSubpath(configManager.getDownloadsBaseDir(), 'studio');
+    this.studioBlobsDir = resolveSafeSubpath(this.studioMediaDir, 'blobs');
     this.configManager = configManager;
     this.contactManager = contactManager;
     this.logger = logger;
     this.callbacks = callbacks;
+    this.maxConcurrentDownloads = Math.max(1, Math.min(4, callbacks.mediaDownloadConcurrency ?? 2));
+    this.downloadTimeoutMs = Math.max(50, Math.min(60_000, callbacks.mediaDownloadTimeoutMs ?? 20_000));
+    this.downloadMaxAttempts = Math.max(1, Math.min(5, callbacks.mediaDownloadMaxAttempts ?? 3));
+    this.downloadRetryDelayMs = Math.max(0, Math.min(5_000, callbacks.mediaDownloadRetryDelayMs ?? 300));
     this.loadFromDisk();
   }
 
@@ -329,6 +754,11 @@ export class StudioArchiveStore {
       const raw = JSON.parse(fs.readFileSync(this.archivePath, 'utf8')) as Partial<PersistedStudioArchive>;
       // Safe additive migration across schema versions without deleting user archive
       this.retention = clampRetention(raw.retention);
+      this.mediaSettings = clampMediaSettings(raw.mediaSettings);
+      this.lastSyncedAtMs =
+        typeof raw.historySync?.lastSyncedAtMs === 'number' ? raw.historySync.lastSyncedAtMs : undefined;
+      this.syncedMessageCount =
+        typeof raw.historySync?.syncedMessageCount === 'number' ? raw.historySync.syncedMessageCount : 0;
       this.conversations.clear();
       this.messagesById.clear();
 
@@ -374,17 +804,21 @@ export class StudioArchiveStore {
       this.updatedAtMs = typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : Date.now();
       this.applyRetentionLimits();
     } catch {
-      this.logger.push('WARN', 'SYSTEM', 'Arsip Studio tidak dapat dibaca; memulai state baru di memori tanpa menghapus file.');
+      this.logger.push(
+        'WARN',
+        'SYSTEM',
+        'Arsip Studio tidak dapat dibaca; memulai state baru di memori tanpa menghapus file.'
+      );
     }
   }
 
   private scheduleSave(): void {
     this.dirty = true;
-    if (this.persistTimer) return;
+    if (this.disposed || this.persistTimer) return;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       this.flush();
-    }, 250);
+    }, 200);
     this.persistTimer.unref?.();
   }
 
@@ -403,6 +837,11 @@ export class StudioArchiveStore {
         schemaVersion: STUDIO_ARCHIVE_SCHEMA_VERSION,
         botId: this.callbacks.botId,
         retention: this.retention,
+        mediaSettings: this.mediaSettings,
+        historySync: {
+          lastSyncedAtMs: this.lastSyncedAtMs,
+          syncedMessageCount: this.syncedMessageCount,
+        },
         conversations: convObj,
         messages: Array.from(this.messagesById.values()),
         updatedAtMs: this.updatedAtMs,
@@ -417,7 +856,26 @@ export class StudioArchiveStore {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.pendingQueue.length = 0;
+    this.recentDownloadableMessages.clear();
     this.flush();
+  }
+
+  /** Registers a default media downloader (bound by runtime without exposing WASocket). */
+  setDefaultMediaDownloader(fn: StudioMediaDownloadFn | null): void {
+    this.defaultMediaDownloader = fn;
+  }
+
+  /** Wait until all currently queued/active normal-media downloads finish (useful in tests). */
+  async waitForPendingMediaDownloads(timeoutMs = 10_000): Promise<void> {
+    const start = Date.now();
+    while (
+      (this.pendingQueue.length > 0 || this.activeDownloadWorkers > 0) &&
+      Date.now() - start < timeoutMs
+    ) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
   }
 
   private getReadReceiptPolicy(): StudioReadReceiptPolicy {
@@ -429,8 +887,197 @@ export class StudioArchiveStore {
     };
   }
 
+  private getHistorySyncStatus(): StudioHistorySyncStatus {
+    const fullHistoryEnabled = Boolean(this.callbacks.fullHistorySyncEnabled);
+    return {
+      supported: true,
+      fullHistoryEnabled,
+      note: fullHistoryEnabled
+        ? 'Sinkronisasi riwayat aktif; kelengkapan pesan lama bergantung pada data yang dikirim WhatsApp.'
+        : 'Arsip merekam pesan sejak runtime terhubung serta batch riwayat yang dikirim otomatis oleh WhatsApp. Riwayat sebelum pairing mungkin tidak tersedia.',
+      lastSyncedAtMs: this.lastSyncedAtMs,
+      syncedMessageCount: this.syncedMessageCount,
+    };
+  }
+
+  private rememberDownloadableMessage(
+    recordId: string,
+    msg: WAMessage,
+    declaredMime: string,
+    fileName: string | undefined,
+    kind: StudioMessageKind
+  ): void {
+    if (this.recentDownloadableMessages.has(recordId)) {
+      this.recentDownloadableMessages.delete(recordId);
+    }
+    this.recentDownloadableMessages.set(recordId, { msg, declaredMime, fileName, kind });
+    if (this.recentDownloadableMessages.size > MAX_RECENT_DOWNLOADABLE_CACHE) {
+      const oldestKey = this.recentDownloadableMessages.keys().next().value;
+      if (oldestKey) this.recentDownloadableMessages.delete(oldestKey);
+    }
+  }
+
+  private isStudioOwnedPath(relPath: string): boolean {
+    try {
+      const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), relPath);
+      const relToStudio = path.relative(this.studioMediaDir, abs);
+      return Boolean(relToStudio && !relToStudio.startsWith('..') && !path.isAbsolute(relToStudio));
+    } catch {
+      return false;
+    }
+  }
+
+  private unlinkStudioMediaIfUnreferenced(relPath: string | undefined): void {
+    if (!relPath || !this.isStudioOwnedPath(relPath)) return;
+    for (const rec of this.messagesById.values()) {
+      if (rec.mediaLocalPath === relPath) return;
+    }
+    try {
+      const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), relPath);
+      if (fs.existsSync(abs)) fs.unlinkSync(abs);
+    } catch {
+      // Non-fatal: only delete files inside studioMediaDir
+    }
+  }
+
+  private getStudioOwnedDiskUsageBytes(): number {
+    let total = 0;
+    const seen = new Set<string>();
+    for (const rec of this.messagesById.values()) {
+      if (!rec.mediaLocalPath || seen.has(rec.mediaLocalPath)) continue;
+      if (!this.isStudioOwnedPath(rec.mediaLocalPath)) continue;
+      seen.add(rec.mediaLocalPath);
+      try {
+        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath);
+        if (fs.existsSync(abs)) {
+          total += fs.statSync(abs).size;
+        }
+      } catch {
+        // Skip unreadable entries
+      }
+    }
+    return total;
+  }
+
+  private enforceMediaStorageBudget(incomingBytes: number): boolean {
+    const budgetBytes = this.mediaSettings.maxMediaStorageMb * 1024 * 1024;
+    if (incomingBytes > budgetBytes) return false;
+    let used = this.getStudioOwnedDiskUsageBytes();
+    if (used + incomingBytes <= budgetBytes) return true;
+
+    // Evict oldest Studio-owned media files first while preserving text/metadata archive.
+    const candidates = Array.from(this.messagesById.values())
+      .filter((r) => Boolean(r.mediaLocalPath) && this.isStudioOwnedPath(r.mediaLocalPath!))
+      .sort((a, b) => a.timestampMs - b.timestampMs || a.archivedAtMs - b.archivedAtMs);
+
+    for (const old of candidates) {
+      if (used + incomingBytes <= budgetBytes) break;
+      const oldPath = old.mediaLocalPath!;
+      let freedSize = 0;
+      try {
+        const abs = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), oldPath);
+        if (fs.existsSync(abs)) freedSize = fs.statSync(abs).size;
+      } catch {
+        freedSize = 0;
+      }
+      this.messagesById.set(old.id, {
+        ...old,
+        mediaLocalPath: undefined,
+        mediaAvailability: 'EXPIRED',
+        mediaDownloadStatus: 'SKIPPED',
+        mediaErrorCode: 'STORAGE_LIMIT_EVICTED',
+        mediaUnavailableReason: 'Media dihapus otomatis untuk menjaga batas penyimpanan lokal Studio.',
+      });
+      // Detach any other record pointing to the exact same evicted blob? Keep shared blob if still referenced.
+      let stillReferenced = false;
+      for (const other of this.messagesById.values()) {
+        if (other.mediaLocalPath === oldPath) {
+          stillReferenced = true;
+          break;
+        }
+      }
+      if (!stillReferenced) {
+        this.unlinkStudioMediaIfUnreferenced(oldPath);
+        used = Math.max(0, used - freedSize);
+      }
+    }
+    return used + incomingBytes <= budgetBytes;
+  }
+
+  private persistBlobAndAttach(
+    recordId: string,
+    buffer: Buffer,
+    declaredMime: string,
+    fileName?: string,
+    attemptsUsed?: number
+  ): { ok: true; relPath: string; sha256: string; mimeType: string; sizeBytes: number } | { ok: false; code: string; reason: string } {
+    const existing = this.messagesById.get(recordId);
+    if (!existing) return { ok: false, code: 'RECORD_NOT_FOUND', reason: 'Pesan tidak ditemukan.' };
+
+    const maxFileBytes = this.mediaSettings.maxMediaFileSizeMb * 1024 * 1024;
+    if (buffer.length > maxFileBytes) {
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        reason: `Ukuran media melebihi batas arsip (${this.mediaSettings.maxMediaFileSizeMb} MB).`,
+      };
+    }
+
+    const validation = detectAndValidateStudioMediaMime(buffer, declaredMime, existing.messageKind);
+    if (!validation.ok) {
+      return validation;
+    }
+
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const blobFileName = `${sha256}${validation.extension}`;
+    fs.mkdirSync(this.studioBlobsDir, { recursive: true });
+    const absPath = resolveSafeSubpath(this.studioBlobsDir, blobFileName);
+    const relPath = path.relative(this.configManager.getDownloadsBaseDir(), absPath);
+
+    const alreadyExists = fs.existsSync(absPath) && fs.statSync(absPath).size === buffer.length;
+    if (!alreadyExists) {
+      if (!this.enforceMediaStorageBudget(buffer.length)) {
+        return {
+          ok: false,
+          code: 'STORAGE_LIMIT',
+          reason: `Batas penyimpanan media Studio (${this.mediaSettings.maxMediaStorageMb} MB) tercapai.`,
+        };
+      }
+      const tmpPath = `${absPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, buffer);
+      fs.renameSync(tmpPath, absPath);
+    }
+
+    const fallbackName = `${safeIdToken(existing.messageId)}${validation.extension}`;
+    const safeName = sanitizeStudioFilename(fileName || existing.mediaFileName || fallbackName, fallbackName);
+
+    const updated: StudioMessageRecord = {
+      ...existing,
+      mediaLocalPath: relPath,
+      mediaMimeType: validation.mimeType,
+      mediaFileName: safeName,
+      mediaSizeBytes: buffer.length,
+      mediaSha256: sha256,
+      mediaAvailability: 'AVAILABLE',
+      mediaDownloadStatus: 'SAVED',
+      mediaDownloadAttempts: attemptsUsed ?? existing.mediaDownloadAttempts ?? 1,
+      mediaErrorCode: undefined,
+      mediaUnavailableReason: undefined,
+    };
+    this.messagesById.set(recordId, updated);
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return {
+      ok: true,
+      relPath,
+      sha256,
+      mimeType: validation.mimeType,
+      sizeBytes: buffer.length,
+    };
+  }
+
   private resolveMediaAvailability(record: StudioMessageRecord): StudioMediaAvailability {
-    if (!isMediaKind(record.messageKind)) {
+    if (!isStudioMediaKind(record.messageKind)) {
       return 'NONE';
     }
     if (record.mediaLocalPath) {
@@ -467,7 +1114,7 @@ export class StudioArchiveStore {
   }
 
   private hydrateRecord(record: StudioMessageRecord): StudioMessageRecord {
-    if (!isMediaKind(record.messageKind)) {
+    if (!isStudioMediaKind(record.messageKind)) {
       return record;
     }
     const liveAvailability = this.resolveMediaAvailability(record);
@@ -484,12 +1131,18 @@ export class StudioArchiveStore {
     };
   }
 
-  private resolveContactDisplayName(chatId: string, pushName?: string | null): { displayName: string; identityLabel: string } {
+  private resolveContactDisplayName(
+    chatId: string,
+    pushName?: string | null
+  ): { displayName: string; identityLabel: string } {
     const cfg = this.configManager.get();
     if (isGroupTransportJid(chatId)) {
       const subject = this.callbacks.getGroupSubject?.(chatId);
       return {
-        displayName: sanitizeDisplayName(subject, `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim()),
+        displayName: sanitizeDisplayName(
+          subject,
+          `Grup ${chatId.split('@')[0]?.slice(-6) || ''}`.trim()
+        ),
         identityLabel: chatId,
       };
     }
@@ -499,7 +1152,9 @@ export class StudioArchiveStore {
     });
     const cleanPush = sanitizeDisplayName(pushName, '');
     const digits = isPhoneNumberJid(chatId) ? chatId.split('@')[0] || '' : '';
-    const identityLabel = digits ? `+${maskPhoneNumber(digits, cfg.sensorNomor)}` : 'Kontak WhatsApp';
+    const identityLabel = digits
+      ? `+${maskPhoneNumber(digits, cfg.sensorNomor)}`
+      : 'Kontak WhatsApp';
     const displayName = sanitizeDisplayName(contact?.name, cleanPush || identityLabel);
     return { displayName, identityLabel };
   }
@@ -508,9 +1163,11 @@ export class StudioArchiveStore {
     const now = Date.now();
     const maxAgeMs = this.retention.maxAgeDays * 24 * 60 * 60 * 1000;
     const byChat = new Map<string, StudioMessageRecord[]>();
+    const droppedMediaPaths = new Set<string>();
 
     for (const [id, rec] of this.messagesById.entries()) {
       if (now - rec.timestampMs > maxAgeMs) {
+        if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
         this.messagesById.delete(id);
         continue;
       }
@@ -521,23 +1178,22 @@ export class StudioArchiveStore {
 
     for (const [chatId, list] of byChat.entries()) {
       if (list.length > this.retention.maxMessagesPerChat) {
-        list.sort((a, b) => b.timestampMs - a.timestampMs);
+        list.sort((a, b) => b.timestampMs - a.timestampMs || b.messageId.localeCompare(a.messageId));
         const drop = list.slice(this.retention.maxMessagesPerChat);
         for (const old of drop) {
+          if (old.mediaLocalPath) droppedMediaPaths.add(old.mediaLocalPath);
           this.messagesById.delete(old.id);
         }
         byChat.set(chatId, list.slice(0, this.retention.maxMessagesPerChat));
       }
     }
 
-    // Remove empty conversations not manually kept
     for (const chatId of Array.from(this.conversations.keys())) {
       if (!byChat.has(chatId)) {
         this.conversations.delete(chatId);
       }
     }
 
-    // Enforce max conversations
     if (this.conversations.size > this.retention.maxConversations) {
       const ordered = Array.from(this.conversations.values()).sort(
         (a, b) => a.updatedAtMs - b.updatedAtMs
@@ -547,23 +1203,32 @@ export class StudioArchiveStore {
         const dropChat = ordered[i].chatId;
         this.conversations.delete(dropChat);
         for (const [id, rec] of this.messagesById.entries()) {
-          if (rec.chatId === dropChat) this.messagesById.delete(id);
+          if (rec.chatId === dropChat) {
+            if (rec.mediaLocalPath) droppedMediaPaths.add(rec.mediaLocalPath);
+            this.messagesById.delete(id);
+          }
         }
       }
+    }
+
+    for (const relPath of droppedMediaPaths) {
+      this.unlinkStudioMediaIfUnreferenced(relPath);
     }
   }
 
   /**
    * Archives a WhatsApp message into the local read-only Studio inbox.
-   * Deduplicates strictly on (chatId, messageId). Never invokes readMessages().
+   * Deduplicates strictly on (chatId, messageId) and merges late-arriving metadata.
+   * Never invokes readMessages().
    */
   archiveMessage(
     msg: WAMessage,
-    preExtractedSummary?: ExtractedMessageSummary
+    preExtractedSummary?: ExtractedMessageSummary,
+    options?: { sourceType?: 'LIVE' | 'HISTORY_SYNC' }
   ): StudioMessageRecord | null {
     if (!msg?.key?.id || !msg.message) return null;
     const rawRemote = msg.key.remoteJid || '';
-    if (!rawRemote || isNonPersonJid(rawRemote) && !isGroupTransportJid(rawRemote)) {
+    if (!rawRemote || (isNonPersonJid(rawRemote) && !isGroupTransportJid(rawRemote))) {
       return null;
     }
     const chatId = sanitizeStudioChatId(rawRemote);
@@ -571,10 +1236,6 @@ export class StudioArchiveStore {
 
     const messageId = String(msg.key.id).trim();
     const recordId = makeStudioMessageRecordId(chatId, messageId);
-    if (this.messagesById.has(recordId)) {
-      return this.hydrateRecord(this.messagesById.get(recordId)!);
-    }
-
     const summary = preExtractedSummary ?? extractMessageSummary(msg.message);
     if (
       summary.contentType === 'protocolMessage' ||
@@ -587,39 +1248,6 @@ export class StudioArchiveStore {
     const unwrapped = unwrapMessageContainers(msg.message) ?? msg.message;
     const isViewOnce = hasViewOnceContainerOrFlag(msg.message);
     const kind = classifyStudioMessageKind(summary, unwrapped, isViewOnce);
-    const direction = msg.key.fromMe ? 'OUTGOING' : 'INCOMING';
-    const timestampMs = extractEventTimestampMs(msg.messageTimestamp) ?? Date.now();
-    const senderId = msg.key.fromMe
-      ? 'self'
-      : msg.key.participantAlt || msg.key.participant || chatId;
-
-    const isGroup = isGroupTransportJid(chatId);
-    const { displayName, identityLabel } = this.resolveContactDisplayName(
-      chatId,
-      msg.key.fromMe ? undefined : msg.pushName
-    );
-    const senderName = msg.key.fromMe
-      ? 'Anda'
-      : sanitizeDisplayName(msg.pushName, isGroup ? 'Anggota' : displayName);
-
-    const captionRaw =
-      unwrapped?.imageMessage?.caption ??
-      unwrapped?.videoMessage?.caption ??
-      unwrapped?.ptvMessage?.caption ??
-      unwrapped?.documentMessage?.caption ??
-      undefined;
-    const caption = typeof captionRaw === 'string' && captionRaw.length > 0 ? captionRaw : undefined;
-    const textContent = isMediaKind(kind) ? '' : summary.text || '';
-
-    const linkedMedia = this.callbacks.getCapturedMediaById?.(messageId) ?? null;
-    const mediaAvailability: StudioMediaAvailability = !isMediaKind(kind)
-      ? 'NONE'
-      : linkedMedia?.localRelativePath
-        ? 'AVAILABLE'
-        : isViewOnce
-          ? 'PENDING'
-          : 'UNAVAILABLE';
-
     const mediaObj =
       unwrapped?.imageMessage ??
       unwrapped?.videoMessage ??
@@ -635,6 +1263,129 @@ export class StudioArchiveStore {
           ? (rawFileLength as LongLike).toNumber()
           : undefined;
     const rawSeconds = (mediaObj as { seconds?: number | null } | undefined)?.seconds;
+    const captionRaw =
+      unwrapped?.imageMessage?.caption ??
+      unwrapped?.videoMessage?.caption ??
+      unwrapped?.ptvMessage?.caption ??
+      unwrapped?.documentMessage?.caption ??
+      undefined;
+    const caption =
+      typeof captionRaw === 'string' && captionRaw.length > 0 ? captionRaw : undefined;
+    const quoted = extractQuotedRef(msg.message);
+    const participantJid = msg.key.participantAlt || msg.key.participant || undefined;
+    const cleanPushName = sanitizeDisplayName(msg.pushName, '') || undefined;
+
+    // Late-metadata merge when messageId is re-upserted (e.g., richer caption/quoted/media info)
+    const existing = this.messagesById.get(recordId);
+    if (existing) {
+      let merged = false;
+      const next: StudioMessageRecord = { ...existing };
+      if (!next.caption && caption) {
+        next.caption = caption;
+        merged = true;
+      }
+      if (!next.textContent && !isStudioMediaKind(next.messageKind) && summary.text) {
+        next.textContent = summary.text;
+        merged = true;
+      }
+      if (!next.quoted && quoted) {
+        next.quoted = quoted;
+        merged = true;
+      }
+      if (!next.mediaSizeBytes && typeof parsedBytes === 'number' && Number.isFinite(parsedBytes) && parsedBytes > 0) {
+        next.mediaSizeBytes = Math.floor(parsedBytes);
+        merged = true;
+      }
+      if (!next.mediaDurationSec && typeof rawSeconds === 'number' && Number.isFinite(rawSeconds) && rawSeconds > 0) {
+        next.mediaDurationSec = Math.floor(rawSeconds);
+        merged = true;
+      }
+      if (!next.mediaFileName && summary.fileName) {
+        const sanitized = sanitizeStudioFilename(summary.fileName, '');
+        if (sanitized) {
+          next.mediaFileName = sanitized;
+          merged = true;
+        }
+      }
+      if (!next.pushName && cleanPushName) {
+        next.pushName = cleanPushName;
+        merged = true;
+      }
+      if (!next.participantJid && participantJid) {
+        next.participantJid = participantJid;
+        merged = true;
+      }
+      if (isStudioMediaKind(kind) && !isViewOnce && hasDownloadableMediaPayload(unwrapped)) {
+        this.rememberDownloadableMessage(
+          recordId,
+          msg,
+          summary.mimeType || next.mediaMimeType || 'application/octet-stream',
+          summary.fileName || next.mediaFileName,
+          kind
+        );
+      }
+      if (merged) {
+        this.messagesById.set(recordId, next);
+        this.updatedAtMs = Date.now();
+        this.scheduleSave();
+      }
+      return this.hydrateRecord(next);
+    }
+
+    const direction = msg.key.fromMe ? 'OUTGOING' : 'INCOMING';
+    const timestampMs = extractEventTimestampMs(msg.messageTimestamp) ?? Date.now();
+    const senderId = msg.key.fromMe ? 'self' : participantJid || chatId;
+
+    const isGroup = isGroupTransportJid(chatId);
+    const { displayName, identityLabel } = this.resolveContactDisplayName(
+      chatId,
+      msg.key.fromMe ? undefined : msg.pushName
+    );
+    const senderName = msg.key.fromMe
+      ? 'Anda'
+      : sanitizeDisplayName(msg.pushName, isGroup ? 'Anggota' : displayName);
+
+    const textContent = isStudioMediaKind(kind) ? '' : summary.text || '';
+    const linkedMedia = this.callbacks.getCapturedMediaById?.(messageId) ?? null;
+    const isMedia = isStudioMediaKind(kind);
+
+    let mediaAvailability: StudioMediaAvailability = 'NONE';
+    let mediaDownloadStatus: StudioMediaDownloadStatus | undefined;
+    let mediaUnavailableReason: string | undefined;
+
+    if (isMedia) {
+      if (linkedMedia?.localRelativePath) {
+        mediaAvailability = 'AVAILABLE';
+        mediaDownloadStatus = 'SAVED';
+      } else if (isViewOnce) {
+        mediaAvailability = 'PENDING';
+        mediaDownloadStatus = 'SKIPPED';
+        mediaUnavailableReason = 'Menunggu ekstraksi View Once / perintah .rvo.';
+      } else if (!this.mediaSettings.autoDownloadMedia) {
+        mediaAvailability = 'UNAVAILABLE';
+        mediaDownloadStatus = 'SKIPPED';
+        mediaUnavailableReason = 'Unduhan media otomatis dinonaktifkan di pengaturan Studio.';
+      } else if (!this.mediaSettings.allowedMediaKinds.includes(kind)) {
+        mediaAvailability = 'UNAVAILABLE';
+        mediaDownloadStatus = 'SKIPPED';
+        mediaUnavailableReason = `Jenis media ${kind} dinonaktifkan dari arsip otomatis.`;
+      } else if (
+        typeof parsedBytes === 'number' &&
+        parsedBytes > this.mediaSettings.maxMediaFileSizeMb * 1024 * 1024
+      ) {
+        mediaAvailability = 'UNAVAILABLE';
+        mediaDownloadStatus = 'SKIPPED';
+        mediaUnavailableReason = `Ukuran media melebihi batas arsip (${this.mediaSettings.maxMediaFileSizeMb} MB).`;
+      } else if (hasDownloadableMediaPayload(unwrapped)) {
+        mediaAvailability = 'PENDING';
+        mediaDownloadStatus = 'QUEUED';
+        mediaUnavailableReason = 'Mengunduh media ke arsip lokal...';
+      } else {
+        mediaAvailability = 'UNAVAILABLE';
+        mediaDownloadStatus = 'SKIPPED';
+        mediaUnavailableReason = 'Payload unduhan media tidak tersedia dari WhatsApp.';
+      }
+    }
 
     const record: StudioMessageRecord = {
       id: recordId,
@@ -642,12 +1393,14 @@ export class StudioArchiveStore {
       messageId,
       senderId,
       senderName,
+      participantJid,
+      pushName: cleanPushName,
       timestampMs,
       direction,
       messageKind: kind,
       textContent,
       caption,
-      quoted: extractQuotedRef(msg.message),
+      quoted,
       mediaId: linkedMedia?.id,
       mediaLocalPath: linkedMedia?.localRelativePath,
       mediaMimeType: linkedMedia?.mimeType || summary.mimeType || undefined,
@@ -661,18 +1414,14 @@ export class StudioArchiveStore {
           ? Math.floor(rawSeconds)
           : undefined,
       mediaAvailability,
-      mediaUnavailableReason:
-        mediaAvailability === 'UNAVAILABLE'
-          ? 'Media belum tersimpan di arsip lokal.'
-          : mediaAvailability === 'PENDING'
-            ? 'Menunggu ekstraksi View Once / perintah .rvo.'
-            : undefined,
+      mediaUnavailableReason,
+      mediaDownloadStatus,
       isViewOnce: isViewOnce || undefined,
       rvoLinkedMediaId: linkedMedia?.source === 'VIEW_ONCE' ? linkedMedia.id : undefined,
       location: kind === 'LOCATION' ? extractLocationPayload(unwrapped) : undefined,
       contact: kind === 'CONTACT' ? extractContactPayload(unwrapped) : undefined,
       sourceMeta: {
-        sourceType: linkedMedia ? 'MEDIA_INDEX' : 'LIVE',
+        sourceType: linkedMedia ? 'MEDIA_INDEX' : options?.sourceType || 'LIVE',
         contentType: summary.contentType || undefined,
       },
       openedInStudio: direction === 'OUTGOING',
@@ -682,13 +1431,29 @@ export class StudioArchiveStore {
 
     this.messagesById.set(recordId, record);
 
+    if (options?.sourceType === 'HISTORY_SYNC') {
+      this.syncedMessageCount += 1;
+      this.lastSyncedAtMs = Date.now();
+    }
+
+    if (isMedia && !isViewOnce && hasDownloadableMediaPayload(unwrapped)) {
+      this.rememberDownloadableMessage(
+        recordId,
+        msg,
+        record.mediaMimeType || 'application/octet-stream',
+        record.mediaFileName,
+        kind
+      );
+    }
+
     const existingConv = this.conversations.get(chatId);
     this.conversations.set(chatId, {
       chatId,
       chatType: isGroup ? 'GROUP' : 'PERSONAL',
-      displayName: existingConv?.displayName && !isGroup && msg.key.fromMe
-        ? existingConv.displayName
-        : displayName,
+      displayName:
+        existingConv?.displayName && !isGroup && msg.key.fromMe
+          ? existingConv.displayName
+          : displayName,
       identityLabel: existingConv?.identityLabel || identityLabel,
       archived: existingConv?.archived ?? false,
       archivedAtMs: existingConv?.archivedAtMs,
@@ -702,10 +1467,344 @@ export class StudioArchiveStore {
   }
 
   /**
+   * Queues a normal (non-View Once) WhatsApp media message for automatic local archival.
+   * Deduplicated per message, bounded concurrency, exponential backoff retry, SHA-256 blob storage.
+   * Never throws into message ingestion and NEVER invokes readMessages().
+   */
+  enqueueMediaArchive(
+    msg: WAMessage,
+    downloader?: StudioMediaDownloadFn,
+    options?: { force?: boolean }
+  ): boolean {
+    if (this.disposed) return false;
+    if (!msg?.key?.id || !msg.message) return false;
+    if (hasViewOnceContainerOrFlag(msg.message)) return false;
+
+    const chatId = sanitizeStudioChatId(msg.key.remoteJid);
+    if (!chatId) return false;
+    const messageId = String(msg.key.id).trim();
+    const recordId = makeStudioMessageRecordId(chatId, messageId);
+    const rec = this.messagesById.get(recordId);
+    if (!rec || !isStudioMediaKind(rec.messageKind)) return false;
+
+    if (!options?.force) {
+      if (this.resolveMediaAvailability(rec) === 'AVAILABLE') return false;
+      if (!this.mediaSettings.autoDownloadMedia) return false;
+      if (!this.mediaSettings.allowedMediaKinds.includes(rec.messageKind)) return false;
+      if (
+        typeof rec.mediaSizeBytes === 'number' &&
+        rec.mediaSizeBytes > this.mediaSettings.maxMediaFileSizeMb * 1024 * 1024
+      ) {
+        return false;
+      }
+    }
+
+    const unwrapped = unwrapMessageContainers(msg.message) ?? msg.message;
+    if (!hasDownloadableMediaPayload(unwrapped)) {
+      this.messagesById.set(recordId, {
+        ...rec,
+        mediaAvailability: 'UNAVAILABLE',
+        mediaDownloadStatus: 'SKIPPED',
+        mediaErrorCode: 'NO_MEDIA_PAYLOAD',
+        mediaUnavailableReason: 'Payload unduhan media tidak tersedia dari WhatsApp.',
+      });
+      this.scheduleSave();
+      return false;
+    }
+
+    const resolvedDownloader = downloader ?? this.defaultMediaDownloader;
+    if (!resolvedDownloader) {
+      this.messagesById.set(recordId, {
+        ...rec,
+        mediaAvailability: 'UNAVAILABLE',
+        mediaDownloadStatus: 'SKIPPED',
+        mediaErrorCode: 'DOWNLOADER_UNAVAILABLE',
+        mediaUnavailableReason: 'Pengunduh media runtime tidak aktif.',
+      });
+      this.scheduleSave();
+      return false;
+    }
+
+    const summary = extractMessageSummary(msg.message);
+    this.rememberDownloadableMessage(
+      recordId,
+      msg,
+      summary.mimeType || rec.mediaMimeType || 'application/octet-stream',
+      summary.fileName || rec.mediaFileName,
+      rec.messageKind
+    );
+
+    if (this.inFlightDownloads.has(recordId)) return false;
+    if (this.pendingQueue.some((j) => j.recordId === recordId)) return false;
+
+    this.messagesById.set(recordId, {
+      ...rec,
+      mediaAvailability: 'PENDING',
+      mediaDownloadStatus: 'QUEUED',
+      mediaErrorCode: undefined,
+      mediaUnavailableReason: 'Menunggu antrean unduhan media...',
+    });
+    this.scheduleSave();
+
+    this.pendingQueue.push({
+      recordId,
+      chatId,
+      messageId,
+      msg,
+      downloader: resolvedDownloader,
+      declaredMime: summary.mimeType || rec.mediaMimeType || 'application/octet-stream',
+      fileName: summary.fileName || rec.mediaFileName,
+      kind: rec.messageKind,
+      force: options?.force,
+    });
+    this.pumpDownloadQueue();
+    return true;
+  }
+
+  /** Manually retries downloading a failed/skipped normal media message if still cached in memory. */
+  retryMediaDownload(
+    recordId: string,
+    downloader?: StudioMediaDownloadFn
+  ): { ok: boolean; status: 'QUEUED' | 'ALREADY_AVAILABLE' | 'NOT_FOUND' | 'UNAVAILABLE'; reason?: string } {
+    const rec = this.messagesById.get(recordId);
+    if (!rec) return { ok: false, status: 'NOT_FOUND', reason: 'Pesan tidak ditemukan.' };
+    if (!isStudioMediaKind(rec.messageKind)) {
+      return { ok: false, status: 'UNAVAILABLE', reason: 'Pesan ini bukan media.' };
+    }
+    if (this.resolveMediaAvailability(rec) === 'AVAILABLE') {
+      return { ok: true, status: 'ALREADY_AVAILABLE' };
+    }
+    if (rec.isViewOnce) {
+      return {
+        ok: false,
+        status: 'UNAVAILABLE',
+        reason: 'Media View Once hanya dapat diproses melalui alur .rvo yang sah.',
+      };
+    }
+    const cached = this.recentDownloadableMessages.get(recordId);
+    if (!cached) {
+      return {
+        ok: false,
+        status: 'UNAVAILABLE',
+        reason: 'Payload media tidak lagi tersedia di cache runtime.',
+      };
+    }
+    const queued = this.enqueueMediaArchive(cached.msg, downloader ?? this.defaultMediaDownloader ?? undefined, {
+      force: true,
+    });
+    return queued
+      ? { ok: true, status: 'QUEUED' }
+      : { ok: false, status: 'UNAVAILABLE', reason: 'Media sedang diproses atau pengunduh tidak aktif.' };
+  }
+
+  private pumpDownloadQueue(): void {
+    while (
+      !this.disposed &&
+      this.activeDownloadWorkers < this.maxConcurrentDownloads &&
+      this.pendingQueue.length > 0
+    ) {
+      const job = this.pendingQueue.shift()!;
+      if (this.inFlightDownloads.has(job.recordId)) continue;
+      this.inFlightDownloads.add(job.recordId);
+      this.activeDownloadWorkers += 1;
+      void this.runDownloadJob(job).finally(() => {
+        this.inFlightDownloads.delete(job.recordId);
+        this.activeDownloadWorkers = Math.max(0, this.activeDownloadWorkers - 1);
+        this.pumpDownloadQueue();
+      });
+    }
+  }
+
+  private async runDownloadJob(job: MediaDownloadJob): Promise<void> {
+    const existing = this.messagesById.get(job.recordId);
+    if (!existing || this.disposed) return;
+
+    let lastErr: { code: string; permanent: boolean; message: string } | null = null;
+    for (let attempt = 1; attempt <= this.downloadMaxAttempts; attempt += 1) {
+      if (this.disposed) return;
+      const latest = this.messagesById.get(job.recordId);
+      if (!latest) return;
+      this.messagesById.set(job.recordId, {
+        ...latest,
+        mediaAvailability: 'PENDING',
+        mediaDownloadStatus: 'DOWNLOADING',
+        mediaDownloadAttempts: attempt,
+        mediaUnavailableReason:
+          attempt > 1 ? `Mencoba ulang unduhan media (${attempt}/${this.downloadMaxAttempts})...` : 'Mengunduh media ke arsip lokal...',
+      });
+
+      try {
+        const buffer = await runWithTimeout(job.downloader(job.msg), this.downloadTimeoutMs);
+        if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+          throw new Error('Empty media buffer');
+        }
+        const saved = this.persistBlobAndAttach(
+          job.recordId,
+          buffer,
+          job.declaredMime,
+          job.fileName,
+          attempt
+        );
+        if (saved.ok) {
+          return;
+        }
+        const cur = this.messagesById.get(job.recordId);
+        if (cur) {
+          this.messagesById.set(job.recordId, {
+            ...cur,
+            mediaAvailability: 'UNAVAILABLE',
+            mediaDownloadStatus:
+              saved.code === 'FILE_TOO_LARGE' || saved.code === 'STORAGE_LIMIT'
+                ? 'SKIPPED'
+                : 'FAILED',
+            mediaDownloadAttempts: attempt,
+            mediaErrorCode: saved.code,
+            mediaUnavailableReason: saved.reason,
+          });
+          this.updatedAtMs = Date.now();
+          this.scheduleSave();
+        }
+        return;
+      } catch (err) {
+        lastErr = classifyDownloadError(err);
+        if (lastErr.permanent || attempt >= this.downloadMaxAttempts) {
+          break;
+        }
+        const delayMs = this.downloadRetryDelayMs * Math.pow(2, attempt - 1);
+        if (delayMs > 0) {
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+    }
+
+    const cur = this.messagesById.get(job.recordId);
+    if (cur && lastErr) {
+      this.messagesById.set(job.recordId, {
+        ...cur,
+        mediaAvailability: lastErr.code === 'MEDIA_EXPIRED' ? 'EXPIRED' : 'UNAVAILABLE',
+        mediaDownloadStatus: 'FAILED',
+        mediaErrorCode: lastErr.code,
+        mediaUnavailableReason: lastErr.message,
+      });
+      this.updatedAtMs = Date.now();
+      this.scheduleSave();
+      this.logger.push(
+        'WARN',
+        'SYSTEM',
+        `Arsip media Studio gagal (msgId=${job.messageId}, code=${lastErr.code}).`
+      );
+    }
+  }
+
+  /** Applies an edit event from WhatsApp to an archived message (if present). */
+  applyEditedMessage(
+    chatIdRaw: string,
+    targetMessageId: string,
+    editedRawMessage: proto.IMessage,
+    editedAtMs = Date.now()
+  ): boolean {
+    const chatId = sanitizeStudioChatId(chatIdRaw);
+    if (!chatId || !targetMessageId) return false;
+    const recordId = makeStudioMessageRecordId(chatId, targetMessageId);
+    const existing = this.messagesById.get(recordId);
+    if (!existing) return false;
+
+    const unwrapped = unwrapMessageContainers(editedRawMessage) ?? editedRawMessage;
+    const summary = extractMessageSummary(editedRawMessage);
+    const newCaption =
+      unwrapped?.imageMessage?.caption ??
+      unwrapped?.videoMessage?.caption ??
+      unwrapped?.ptvMessage?.caption ??
+      unwrapped?.documentMessage?.caption;
+
+    const updated: StudioMessageRecord = {
+      ...existing,
+      editedAtMs,
+    };
+    if (isStudioMediaKind(existing.messageKind)) {
+      if (typeof newCaption === 'string') {
+        updated.caption = newCaption.length > 0 ? newCaption : undefined;
+      } else if (summary.text) {
+        updated.caption = summary.text;
+      }
+    } else if (summary.text) {
+      updated.textContent = summary.text;
+    }
+
+    this.messagesById.set(recordId, updated);
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return true;
+  }
+
+  /** Marks an archived message as revoked/deleted on WhatsApp while retaining the local copy. */
+  applyRevokedMessage(
+    chatIdRaw: string,
+    targetMessageId: string,
+    revokedAtMs = Date.now()
+  ): boolean {
+    const chatId = sanitizeStudioChatId(chatIdRaw);
+    if (!chatId || !targetMessageId) return false;
+    const recordId = makeStudioMessageRecordId(chatId, targetMessageId);
+    const existing = this.messagesById.get(recordId);
+    if (!existing) return false;
+    if (existing.revokedAtMs) return true;
+
+    this.messagesById.set(recordId, {
+      ...existing,
+      revokedAtMs,
+    });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return true;
+  }
+
+  /** Applies or removes a reaction emoji on an archived message. */
+  applyReaction(
+    chatIdRaw: string,
+    targetMessageId: string,
+    emoji: string,
+    senderIdRaw: string,
+    senderName?: string,
+    timestampMs = Date.now()
+  ): boolean {
+    const chatId = sanitizeStudioChatId(chatIdRaw);
+    if (!chatId || !targetMessageId) return false;
+    const recordId = makeStudioMessageRecordId(chatId, targetMessageId);
+    const existing = this.messagesById.get(recordId);
+    if (!existing) return false;
+
+    const senderId = String(senderIdRaw || 'unknown').trim().slice(0, 120);
+    const cleanEmoji = String(emoji || '').trim().slice(0, 16);
+    const list: StudioReaction[] = (existing.reactions ?? []).filter((r) => r.senderId !== senderId);
+    if (cleanEmoji) {
+      list.push({
+        emoji: cleanEmoji,
+        senderId,
+        senderName: sanitizeDisplayName(senderName, '') || undefined,
+        timestampMs,
+      });
+    }
+
+    this.messagesById.set(recordId, {
+      ...existing,
+      reactions: list.length > 0 ? list.slice(-40) : undefined,
+    });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return true;
+  }
+
+  /**
    * Links a captured media item (from StoryHandler View Once / RVO) to an existing
    * archived message without duplicating files on disk.
    */
-  linkCapturedMedia(chatIdRaw: string, messageId: string, mediaItem: CapturedStatusMedia, sourceType: 'RVO' | 'MEDIA_INDEX' = 'RVO'): boolean {
+  linkCapturedMedia(
+    chatIdRaw: string,
+    messageId: string,
+    mediaItem: CapturedStatusMedia,
+    sourceType: 'RVO' | 'MEDIA_INDEX' = 'RVO'
+  ): boolean {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     if (!chatId || !messageId) return false;
     const recordId = makeStudioMessageRecordId(chatId, messageId);
@@ -725,6 +1824,8 @@ export class StudioArchiveStore {
             ? mediaItem.caption
             : undefined,
       mediaAvailability: 'AVAILABLE',
+      mediaDownloadStatus: 'SAVED',
+      mediaErrorCode: undefined,
       mediaUnavailableReason: undefined,
       rvoLinkedMediaId: sourceType === 'RVO' ? mediaItem.id : existing.rvoLinkedMediaId,
       sourceMeta: {
@@ -739,8 +1840,8 @@ export class StudioArchiveStore {
   }
 
   /**
-   * Saves a small media buffer safely under downloads/studio/<chatHash>/ and links it.
-   * Rejects path traversal and unsupported MIME types.
+   * Saves a media buffer safely under downloads/studio/blobs/<sha256>.<ext> and links it.
+   * Rejects path traversal, MIME spoofing, and oversized buffers.
    */
   attachLocalMediaBuffer(
     chatIdRaw: string,
@@ -753,34 +1854,8 @@ export class StudioArchiveStore {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     if (!chatId || !messageId) return false;
     const recordId = makeStudioMessageRecordId(chatId, messageId);
-    const existing = this.messagesById.get(recordId);
-    if (!existing) return false;
-
-    const safeMime = (mimeType || 'application/octet-stream').split(';')[0].trim();
-    if (!ALLOWED_MEDIA_MIME_RE.test(safeMime)) return false;
-
-    const chatFolder = safeIdToken(chatId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'chat';
-    const safeFile = sanitizeStudioFilename(fileName || `${safeIdToken(messageId)}.bin`, 'media.bin');
-    const dir = resolveSafeSubpath(this.studioMediaDir, chatFolder);
-    fs.mkdirSync(dir, { recursive: true });
-    const absPath = resolveSafeSubpath(dir, safeFile);
-    if (!fs.existsSync(absPath)) {
-      fs.writeFileSync(absPath, buffer);
-    }
-    const relPath = path.relative(this.configManager.getDownloadsBaseDir(), absPath);
-
-    this.messagesById.set(recordId, {
-      ...existing,
-      mediaLocalPath: relPath,
-      mediaMimeType: mimeType || safeMime,
-      mediaFileName: safeFile,
-      mediaSizeBytes: buffer.length,
-      mediaAvailability: 'AVAILABLE',
-      mediaUnavailableReason: undefined,
-    });
-    this.updatedAtMs = Date.now();
-    this.scheduleSave();
-    return true;
+    const saved = this.persistBlobAndAttach(recordId, buffer, mimeType, fileName);
+    return saved.ok;
   }
 
   /**
@@ -833,6 +1908,48 @@ export class StudioArchiveStore {
 
   getRetention(): StudioRetentionPolicy {
     return { ...this.retention };
+  }
+
+  updateMediaSettings(settings: Partial<StudioMediaArchiveSettings>): StudioMediaArchiveSettings {
+    this.mediaSettings = clampMediaSettings({ ...this.mediaSettings, ...settings });
+    this.updatedAtMs = Date.now();
+    this.scheduleSave();
+    return {
+      ...this.mediaSettings,
+      allowedMediaKinds: [...this.mediaSettings.allowedMediaKinds],
+    };
+  }
+
+  getMediaSettings(): StudioMediaArchiveSettings {
+    return {
+      ...this.mediaSettings,
+      allowedMediaKinds: [...this.mediaSettings.allowedMediaKinds],
+    };
+  }
+
+  getMediaStorageStats(): StudioMediaStorageStats {
+    let savedCount = 0;
+    let queuedCount = 0;
+    let failedCount = 0;
+    for (const rec of this.messagesById.values()) {
+      if (!isStudioMediaKind(rec.messageKind)) continue;
+      if (this.resolveMediaAvailability(rec) === 'AVAILABLE') {
+        savedCount += 1;
+      } else if (
+        rec.mediaDownloadStatus === 'QUEUED' ||
+        rec.mediaDownloadStatus === 'DOWNLOADING'
+      ) {
+        queuedCount += 1;
+      } else if (rec.mediaDownloadStatus === 'FAILED') {
+        failedCount += 1;
+      }
+    }
+    return {
+      usedBytes: this.getStudioOwnedDiskUsageBytes(),
+      savedCount,
+      queuedCount,
+      failedCount,
+    };
   }
 
   private buildConversationSummary(chatId: string): StudioConversationSummary | null {
@@ -891,7 +2008,9 @@ export class StudioArchiveStore {
       if (summary) allSummaries.push(summary);
     }
 
-    allSummaries.sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+    allSummaries.sort(
+      (a, b) => b.lastMessageAtMs - a.lastMessageAtMs || b.lastMessageId.localeCompare(a.lastMessageId)
+    );
 
     const filtered = allSummaries.filter((conv) => {
       const chatMsgs = msgsByChat.get(conv.chatId) ?? [];
@@ -913,7 +2032,7 @@ export class StudioArchiveStore {
           if (conv.chatType !== 'GROUP') return false;
           break;
         case 'MEDIA':
-          if (!chatMsgs.some((m) => isMediaKind(m.messageKind))) return false;
+          if (!chatMsgs.some((m) => isStudioMediaKind(m.messageKind))) return false;
           break;
         case 'IMAGE':
           if (!chatMsgs.some((m) => m.messageKind === 'IMAGE' || m.messageKind === 'GIF')) return false;
@@ -950,6 +2069,9 @@ export class StudioArchiveStore {
       totalUnopened,
       totalMessages: this.messagesById.size,
       retention: { ...this.retention },
+      mediaSettings: this.getMediaSettings(),
+      mediaStats: this.getMediaStorageStats(),
+      historySyncStatus: this.getHistorySyncStatus(),
       readReceiptPolicy: this.getReadReceiptPolicy(),
       updatedAtMs: this.updatedAtMs,
     };
@@ -957,17 +2079,31 @@ export class StudioArchiveStore {
 
   getMessages(
     chatIdRaw: string,
-    options?: { limit?: number; beforeTimestampMs?: number }
+    options?: { limit?: number; beforeTimestampMs?: number; beforeMessageId?: string }
   ): StudioMessagesResponse {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     const limit = Math.max(1, Math.min(200, Math.floor(Number(options?.limit) || 80)));
     const beforeTs = options?.beforeTimestampMs;
+    const beforeMsgId =
+      typeof options?.beforeMessageId === 'string' && options.beforeMessageId.trim().length > 0
+        ? options.beforeMessageId.trim()
+        : undefined;
 
     const all: StudioMessageRecord[] = [];
     for (const rec of this.messagesById.values()) {
       if (rec.chatId !== chatId) continue;
-      if (typeof beforeTs === 'number' && Number.isFinite(beforeTs) && rec.timestampMs >= beforeTs) {
-        continue;
+      if (typeof beforeTs === 'number' && Number.isFinite(beforeTs)) {
+        if (beforeMsgId) {
+          // Strict (timestampMs, messageId) tuple comparison so identical-timestamp siblings are NEVER dropped
+          if (
+            rec.timestampMs > beforeTs ||
+            (rec.timestampMs === beforeTs && rec.messageId.localeCompare(beforeMsgId) >= 0)
+          ) {
+            continue;
+          }
+        } else if (rec.timestampMs >= beforeTs) {
+          continue;
+        }
       }
       all.push(this.hydrateRecord(rec));
     }
@@ -975,6 +2111,13 @@ export class StudioArchiveStore {
     all.sort((a, b) => a.timestampMs - b.timestampMs || a.messageId.localeCompare(b.messageId));
     const hasMore = all.length > limit;
     const sliced = hasMore ? all.slice(all.length - limit) : all;
+    const nextCursor =
+      hasMore && sliced.length > 0
+        ? {
+            beforeTimestampMs: sliced[0].timestampMs,
+            beforeMessageId: sliced[0].messageId,
+          }
+        : null;
 
     return {
       botId: this.callbacks.botId,
@@ -982,13 +2125,14 @@ export class StudioArchiveStore {
       conversation: this.buildConversationSummary(chatId),
       messages: sliced,
       hasMore,
+      nextCursor,
       readReceiptPolicy: this.getReadReceiptPolicy(),
     };
   }
 
   resolveMediaFile(
     recordId: string
-  ): { absPath: string; mimeType: string; fileName: string } | null {
+  ): { absPath: string; mimeType: string; fileName: string; sha256?: string; sizeBytes: number } | null {
     const rec = this.messagesById.get(recordId);
     if (!rec) return null;
     const relPath =
@@ -998,11 +2142,41 @@ export class StudioArchiveStore {
     if (!relPath) return null;
     try {
       const absPath = resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), relPath);
-      if (!fs.existsSync(absPath) || fs.statSync(absPath).size === 0) return null;
-      const mimeType = (rec.mediaMimeType || 'application/octet-stream').split(';')[0].trim();
-      const safeMime = ALLOWED_MEDIA_MIME_RE.test(mimeType) ? mimeType : 'application/octet-stream';
-      const fileName = sanitizeStudioFilename(rec.mediaFileName || path.basename(absPath), 'media.bin');
-      return { absPath, mimeType: safeMime, fileName };
+      if (!fs.existsSync(absPath)) return null;
+      const stat = fs.statSync(absPath);
+      if (!stat.isFile() || stat.size === 0) return null;
+
+      // Read a small header slice to verify MIME magic bytes on serve and defeat spoofed files.
+      const headerLen = Math.min(256, stat.size);
+      const headerBuf = Buffer.alloc(headerLen);
+      const fd = fs.openSync(absPath, 'r');
+      try {
+        fs.readSync(fd, headerBuf, 0, headerLen, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
+      const declaredMime = normalizeBaseMime(rec.mediaMimeType) || 'application/octet-stream';
+      const headText = headerBuf.toString('utf8');
+      const detectedMime = detectMimeFromMagicBytes(headerBuf);
+      let safeMime = ALLOWED_MEDIA_MIME_RE.test(declaredMime) ? declaredMime : 'application/octet-stream';
+      if (
+        DANGEROUS_TEXT_SNIFF_RE.test(headText) &&
+        (safeMime.startsWith('image/') || safeMime.startsWith('video/') || safeMime.startsWith('audio/'))
+      ) {
+        safeMime = 'application/octet-stream';
+      } else if (detectedMime && safeMime === 'application/octet-stream') {
+        safeMime = detectedMime;
+      }
+
+      const fallbackName = `media${defaultExtensionForKind(rec.messageKind, safeMime)}`;
+      const fileName = sanitizeStudioFilename(rec.mediaFileName || path.basename(absPath), fallbackName);
+      return {
+        absPath,
+        mimeType: safeMime,
+        fileName,
+        sha256: rec.mediaSha256,
+        sizeBytes: stat.size,
+      };
     } catch {
       return null;
     }
@@ -1012,17 +2186,19 @@ export class StudioArchiveStore {
     const chatId = sanitizeStudioChatId(chatIdRaw);
     if (!chatId || !this.conversations.has(chatId)) return false;
 
+    const candidatePaths: string[] = [];
     for (const [id, rec] of this.messagesById.entries()) {
       if (rec.chatId !== chatId) continue;
       if (options?.deleteMedia && rec.mediaLocalPath) {
-        try {
-          const abs = resolveSafeSubpath(this.studioMediaDir, path.relative(this.studioMediaDir, resolveSafeSubpath(this.configManager.getDownloadsBaseDir(), rec.mediaLocalPath)));
-          if (fs.existsSync(abs)) fs.unlinkSync(abs);
-        } catch {
-          // Only unlink files scoped inside studioMediaDir
-        }
+        candidatePaths.push(rec.mediaLocalPath);
       }
+      this.recentDownloadableMessages.delete(id);
       this.messagesById.delete(id);
+    }
+    if (options?.deleteMedia) {
+      for (const relPath of candidatePaths) {
+        this.unlinkStudioMediaIfUnreferenced(relPath);
+      }
     }
     this.conversations.delete(chatId);
     this.updatedAtMs = Date.now();
@@ -1030,9 +2206,14 @@ export class StudioArchiveStore {
     return true;
   }
 
-  clearArchive(options?: { deleteMedia?: boolean }): { deletedConversations: number; deletedMessages: number } {
+  clearArchive(options?: { deleteMedia?: boolean }): {
+    deletedConversations: number;
+    deletedMessages: number;
+  } {
     const deletedConversations = this.conversations.size;
     const deletedMessages = this.messagesById.size;
+    this.pendingQueue.length = 0;
+    this.recentDownloadableMessages.clear();
     if (options?.deleteMedia) {
       try {
         if (fs.existsSync(this.studioMediaDir)) {

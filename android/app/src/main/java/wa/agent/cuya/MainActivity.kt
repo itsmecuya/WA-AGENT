@@ -422,7 +422,7 @@ class MainActivity : AppCompatActivity() {
               </style>
             </head>
             <body>
-              <div class="badge">CUYARA CORE · NATIVE ANDROID</div>
+              <div class="badge">WA AGENT · NATIVE ANDROID</div>
               <h1>Menyalakan Runtime Lokal</h1>
               <p>Memulai Node.js (Javet arm64-v8a), FFmpegKit &amp; Baileys di perangkat Anda tanpa server eksternal...</p>
             </body>

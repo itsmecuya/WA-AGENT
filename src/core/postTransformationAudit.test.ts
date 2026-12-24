@@ -191,10 +191,11 @@ test('Audit 3: GlassModal and GlassDrawer provide focus-trap wrapping math and p
   assert.match(lgSrc, /e\.key === 'Escape'/);
 });
 
-test('Audit 4: All 20 remaining NavSectionId routes remain present with accessible mobile drawer and safe-area main padding', () => {
+test('Audit 4: All 21 remaining NavSectionId routes remain present with accessible mobile drawer and safe-area main padding', () => {
   const appSrc = readProjectFile('src/App.tsx');
   const expectedIds = [
     'dashboard',
+    'studio-inbox',
     'bots',
     'pairing',
     'features',
@@ -219,7 +220,7 @@ test('Audit 4: All 20 remaining NavSectionId routes remain present with accessib
   for (const id of expectedIds) {
     assert.equal(appSrc.includes(`id: '${id}'`), true, `Missing nav item id: ${id}`);
   }
-  assert.equal(expectedIds.length, 20);
+  assert.equal(expectedIds.length, 21);
   for (const removedId of ['business-store', 'payment-settings', 'student-workspace']) {
     assert.equal(appSrc.includes(`id: '${removedId}'`), false, `Removed nav item still present: ${removedId}`);
   }

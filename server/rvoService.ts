@@ -672,7 +672,7 @@ export async function executeRvoCommand(deps: RvoExecutionDeps): Promise<RvoExec
       logger.push(
         'WARN',
         'VIEW_ONCE',
-        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}).`
+        `RVO payload media tidak lengkap atau media key hilang (tipe=${info.kind}, source=${resolvedFrom}, cacheHit=${String(Boolean(cachedEntry))}).`
       );
       await sendSafeTextReply(sock, remoteJid, copy.notFound, msg, rememberSentId, patchStats);
       return { ok: false, status: 'INCOMPLETE_PAYLOAD', replyText: copy.notFound };
