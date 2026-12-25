@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 1,
+  "id": "pilot-greeter-v1",
+  "name": "Pilot Greeter v1",
+  "description": "Internal command-only plugin host pilot.",
+  "version": "1.0.0",
+  "waAgentApiVersion": "1.0.0",
+  "provenance": {
+    "source": "local-pilot",
+    "publisher": "WA-AGENT",
+    "sourceVersion": "1.0.0"
+  },
+  "category": "CUSTOM",
+  "dependencies": [],
+  "permissions": ["commands:register"],
+  "entry": "index.js",
+  "commands": ["pilothello"],
+  "activation": "disabled"
+}

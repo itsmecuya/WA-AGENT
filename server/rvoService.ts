@@ -1,6 +1,4 @@
 import {
-  extractMessageContent,
-  getContentType,
   jidNormalizedUser,
   type WAMessage,
   type WASocket,
@@ -20,6 +18,14 @@ import type {
   StoryAndMediaHandler,
 } from './storyHandler.ts';
 import type { BotActivityStats, BotLanguage, CapturedStatusMedia } from './types.ts';
+import { hashRvoIdentifier } from './rvoDiagnostics.ts';
+import {
+  unwrapViewOnceMessage,
+  type RvoSupportedMediaKind,
+  type RvoUnwrapResult,
+} from './rvoClassification.ts';
+export { shouldEmitRvoIngressDiagnostic, unwrapViewOnceMessage } from './rvoClassification.ts';
+export type { RvoSupportedMediaKind, RvoUnwrapResult } from './rvoClassification.ts';
 
 export const RVO_COMMAND_NAME = 'rvo';
 
@@ -39,20 +45,6 @@ export const RVO_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 export function isRvoCommand(commandName: string): boolean {
   return RVO_COMMAND_ALIAS_SET.has(String(commandName ?? '').trim().toLowerCase());
-}
-
-export type RvoSupportedMediaKind = 'IMAGE' | 'VIDEO' | 'AUDIO';
-
-export interface RvoUnwrapResult {
-  unwrapped: proto.IMessage | null;
-  isViewOnce: boolean;
-  contentType: string;
-  kind: RvoSupportedMediaKind | null;
-  mimeType: string;
-  caption?: string;
-  ptt?: boolean;
-  gifPlayback?: boolean;
-  hasMediaPayload: boolean;
 }
 
 export interface QuotedReplyReference {
@@ -154,26 +146,6 @@ export interface RvoExecutionDeps {
   onMediaLinked?: (item: CapturedStatusMedia, sourceChatId: string, sourceMessageId: string) => void;
 }
 
-const VIEW_ONCE_WRAPPER_KEYS = [
-  'viewOnceMessage',
-  'viewOnceMessageV2',
-  'viewOnceMessageV2Extension',
-] as const;
-
-const RECURSIVE_WRAPPER_KEYS = [
-  'ephemeralMessage',
-  'viewOnceMessage',
-  'viewOnceMessageV2',
-  'viewOnceMessageV2Extension',
-  'documentWithCaptionMessage',
-  'editedMessage',
-  'associatedChildMessage',
-  'groupStatusMessage',
-  'groupStatusMessageV2',
-  'statusMentionMessage',
-  'deviceSentMessage',
-] as const;
-
 const CONTEXT_INFO_KEYS = [
   'extendedTextMessage',
   'imageMessage',
@@ -227,148 +199,6 @@ function safeSenderLabel(rawName: string | null | undefined): string {
     .trim()
     .replace(/\d{6,}/g, '[redacted]');
   return clean || 'Kontak';
-}
-
-function isMediaPayloadPresent(mediaObj: Record<string, unknown> | null | undefined): boolean {
-  if (!mediaObj || typeof mediaObj !== 'object') return false;
-  const mediaKey = mediaObj.mediaKey;
-  const hasKey =
-    (mediaKey instanceof Uint8Array && mediaKey.byteLength > 0) ||
-    (Array.isArray(mediaKey) && mediaKey.length > 0) ||
-    (typeof mediaKey === 'string' && mediaKey.trim().length > 0);
-  const hasDirectPath = typeof mediaObj.directPath === 'string' && mediaObj.directPath.trim().length > 0;
-  const hasUrl = typeof mediaObj.url === 'string' && mediaObj.url.trim().length > 0;
-  return hasKey || hasDirectPath || hasUrl;
-}
-
-/**
- * Unwraps WhatsApp message container wrappers (including ephemeralMessage,
- * viewOnceMessage*, documentWithCaptionMessage, and editedMessage) and
- * detects whether the message is View Once along with verbatim caption metadata.
- */
-export function unwrapViewOnceMessage(
-  rawMsg: proto.IMessage | null | undefined
-): RvoUnwrapResult {
-  if (!rawMsg || typeof rawMsg !== 'object') {
-    return {
-      unwrapped: null,
-      isViewOnce: false,
-      contentType: '',
-      kind: null,
-      mimeType: '',
-      hasMediaPayload: false,
-    };
-  }
-
-  let isViewOnce = false;
-  let current: proto.IMessage | null | undefined = rawMsg;
-
-  for (let depth = 0; depth < 12 && current && typeof current === 'object'; depth += 1) {
-    const record = current as Record<string, unknown>;
-
-    for (const voKey of VIEW_ONCE_WRAPPER_KEYS) {
-      if (record[voKey]) {
-        isViewOnce = true;
-      }
-    }
-
-    let next: proto.IMessage | null | undefined;
-    for (const key of RECURSIVE_WRAPPER_KEYS) {
-      const container = record[key] as { message?: proto.IMessage | null } | null | undefined;
-      if (container && typeof container === 'object' && container.message) {
-        next = container.message;
-        break;
-      }
-    }
-
-    if (next) {
-      current = next;
-      continue;
-    }
-
-    const innerUnwrapped = unwrapMessageContainers(current);
-    if (innerUnwrapped && innerUnwrapped !== current) {
-      current = innerUnwrapped;
-      continue;
-    }
-
-    const extracted = extractMessageContent(current);
-    if (extracted && extracted !== current) {
-      current = extracted;
-      continue;
-    }
-
-    break;
-  }
-
-  if (!current || typeof current !== 'object') {
-    return {
-      unwrapped: null,
-      isViewOnce,
-      contentType: '',
-      kind: null,
-      mimeType: '',
-      hasMediaPayload: false,
-    };
-  }
-
-  const contentType = getContentType(current) ?? '';
-  let kind: RvoSupportedMediaKind | null = null;
-  let mimeType = '';
-  let caption: string | undefined;
-  let ptt: boolean | undefined;
-  let gifPlayback: boolean | undefined;
-  let hasMediaPayload = false;
-
-  if (current.imageMessage) {
-    const img = current.imageMessage;
-    if (img.viewOnce) isViewOnce = true;
-    kind = 'IMAGE';
-    mimeType = img.mimetype || 'image/jpeg';
-    if (typeof img.caption === 'string' && img.caption.length > 0) {
-      caption = img.caption;
-    }
-    hasMediaPayload = isMediaPayloadPresent(img as unknown as Record<string, unknown>);
-  } else if (current.videoMessage || current.ptvMessage) {
-    const vid = current.videoMessage ?? current.ptvMessage!;
-    if ((vid as { viewOnce?: boolean | null }).viewOnce) isViewOnce = true;
-    kind = 'VIDEO';
-    mimeType = vid.mimetype || 'video/mp4';
-    if (typeof vid.caption === 'string' && vid.caption.length > 0) {
-      caption = vid.caption;
-    }
-    gifPlayback = Boolean((vid as { gifPlayback?: boolean | null }).gifPlayback);
-    hasMediaPayload = isMediaPayloadPresent(vid as unknown as Record<string, unknown>);
-  } else if (current.audioMessage) {
-    const aud = current.audioMessage;
-    if (aud.viewOnce) isViewOnce = true;
-    kind = 'AUDIO';
-    mimeType = aud.mimetype || 'audio/ogg; codecs=opus';
-    ptt = Boolean(aud.ptt);
-    hasMediaPayload = isMediaPayloadPresent(aud as unknown as Record<string, unknown>);
-  }
-
-  return {
-    unwrapped: current,
-    isViewOnce,
-    contentType:
-      contentType ||
-      (current.imageMessage
-        ? 'imageMessage'
-        : current.videoMessage
-          ? 'videoMessage'
-          : current.ptvMessage
-            ? 'ptvMessage'
-            : current.audioMessage
-              ? 'audioMessage'
-              : ''),
-    kind,
-    mimeType,
-    caption,
-    ptt,
-    gifPlayback,
-    hasMediaPayload,
-  };
 }
 
 /**
@@ -632,6 +462,7 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
       | 'NO_MEDIA_PAYLOAD'
       | 'JID_MISMATCH'
       | 'RESTART_NO_MEDIA_PAYLOAD' = 'NOT_IN_CACHE';
+    let cacheAgeMs: number | undefined;
     if (stanzaId) {
       if (typeof messageMonitor.inspectCacheLookup === 'function') {
         const lookup = messageMonitor.inspectCacheLookup(stanzaId, {
@@ -641,6 +472,7 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
         });
         cachedEntry = lookup.entry;
         cacheMissReason = lookup.missReason;
+        cacheAgeMs = lookup.ageMs;
       } else {
         cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
           expectedRemoteJid: remoteJid,
@@ -656,6 +488,11 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
     const cachedInfo = cachedEntry?.rawMessage?.message
       ? unwrapViewOnceMessage(cachedEntry.rawMessage.message)
       : null;
+    logger.push(
+      'INFO',
+      'VIEW_ONCE',
+      `[RVO CACHE LOOKUP] messageHash=${hashRvoIdentifier(stanzaId)} chatHash=${hashRvoIdentifier(quotedRef.remoteJid || remoteJid)} result=${cacheMissReason} ageMs=${cacheAgeMs ?? 'unknown'} payloadFieldsPresent=${String(Boolean(cachedInfo?.hasMediaPayload || quotedInfo?.hasMediaPayload))}.`
+    );
 
     const isRestartPersistedMediaStub = Boolean(
       cachedEntry &&
@@ -691,7 +528,7 @@ async function executeRvoCommandCore(deps: RvoExecutionDeps): Promise<RvoExecuti
           logger.push(
             'WARN',
             'VIEW_ONCE',
-            `RVO melewati entri media index (${stanzaId}): validasi chat/sumber tidak cocok.`
+            `RVO melewati entri media index (messageHash=${hashRvoIdentifier(stanzaId)}): validasi chat/sumber tidak cocok.`
           );
         } else if (item.kind === 'IMAGE' || item.kind === 'VIDEO' || item.kind === 'AUDIO') {
           const preservedCaption =

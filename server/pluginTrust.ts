@@ -14,7 +14,7 @@ export const CUYARA_CORE_VERSION = '1.0.0';
  * without breaking package code integrity verification.
  */
 export const OFFICIAL_BUNDLED_PLUGIN_HASHES: Readonly<Record<string, string>> = Object.freeze({
-  'example-greeter': '52b7e518343945e896f8dc7e0b00ff7d5f07f34484ee5b67859ac357899c63d7',
+  'example-greeter': 'a0078406c6e2b56faa36a6a994d3b8500def4897a433bdf6eb8b083002609a48',
 });
 
 export function computeCanonicalPluginDigest(files: Array<[string, string]>): string {

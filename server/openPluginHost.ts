@@ -19,6 +19,7 @@ import {
   PluginTrustStore,
 } from './pluginTrust.ts';
 import { getActiveJobTraceContext } from './incidentDiagnostics.ts';
+import { validatePluginManifestV1 } from './pluginManifest.ts';
 import { withTempWorkspace } from './tempDirectoryManager.ts';
 import type { CoreTelemetryBus } from './telemetryEventBus.ts';
 import type {
@@ -701,6 +702,7 @@ interface DiscoveredExternalManifest {
   compatible: boolean;
   dependencies: string[];
   enabled: boolean;
+  manifestValidationError?: string;
   rec: PluginRuntimeRecord;
 }
 
@@ -1157,6 +1159,13 @@ export class OpenPluginHost {
       return null;
     }
 
+    const validationErrors = manifest.manifestVersion === 1 ? validatePluginManifestV1(manifest) : [];
+    if (manifest.manifestVersion === 1 && typeof manifest.waAgentApiVersion === 'string') {
+      const hostMajor = Number(CUYARA_CORE_VERSION.split('.')[0]);
+      const apiMajor = Number(manifest.waAgentApiVersion.split('.')[0]);
+      if (hostMajor !== apiMajor) validationErrors.push(`WA-AGENT API major ${apiMajor} tidak cocok dengan ${hostMajor}.`);
+    }
+    const manifestValidationError = validationErrors.length ? validationErrors.join(' ') : undefined;
     const minVer = String(manifest.minCuyaraVersion || '1.0.0');
     const compatible = compareSemver(CUYARA_CORE_VERSION, minVer) >= 0;
     const dependencies = Array.isArray(manifest.dependencies)
@@ -1177,7 +1186,7 @@ export class OpenPluginHost {
     const readme = fs.existsSync(readmePath) ? fs.readFileSync(readmePath, 'utf8') : undefined;
 
     const ov = this.overrides[id] ?? {};
-    const enabled = ov.enabled !== undefined ? ov.enabled : true;
+    const enabled = ov.enabled !== undefined ? ov.enabled : manifest.activation !== 'disabled';
 
     const rec: PluginRuntimeRecord = {
       id,
@@ -1199,8 +1208,8 @@ export class OpenPluginHost {
       enabled,
       isBuiltIn: false,
       requiresRestart: Boolean(manifest.requiresRestart),
-      status: !compatible ? 'INCOMPATIBLE' : enabled ? 'ACTIVE' : ov.lastError ? 'ERROR' : 'DISABLED',
-      lastError: compatible ? ov.lastError ?? null : `Butuh CUYARA Core >= ${minVer}`,
+      status: manifestValidationError ? 'ERROR' : !compatible ? 'INCOMPATIBLE' : enabled ? 'ACTIVE' : ov.lastError ? 'ERROR' : 'DISABLED',
+      lastError: manifestValidationError ?? (compatible ? ov.lastError ?? null : `Butuh CUYARA Core >= ${minVer}`),
       errorCount: ov.errorCount ?? 0,
       config: { ...fileConfig, ...(ov.config ?? {}) },
       configSchema:
@@ -1224,6 +1233,7 @@ export class OpenPluginHost {
       compatible,
       dependencies,
       enabled,
+      manifestValidationError,
       rec,
     };
   }
@@ -1474,6 +1484,12 @@ export class OpenPluginHost {
 
   private async activateExternalPlugin(item: DiscoveredExternalManifest): Promise<void> {
     const { pluginDir, id, manifest, compatible, dependencies, enabled, rec } = item;
+
+    if (item.manifestValidationError) {
+      rec.enabled = false;
+      this.logger.push('ERROR', 'PLUGIN', `Manifest plugin "${id}" ditolak: ${item.manifestValidationError}`);
+      return;
+    }
 
     if (!compatible) {
       this.logger.push('WARN', 'PLUGIN', `Plugin "${id}" tidak kompatibel: ${rec.lastError}`);

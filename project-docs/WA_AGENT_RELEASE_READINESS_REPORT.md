@@ -4,7 +4,7 @@
 **App Name**: WA AGENT  
 **Application ID / Namespace**: `wa.agent.cuya`  
 **Version Name / Code**: `1.0.0` (`versionCode: 1`)  
-**Overall Release Status**: **PARTIAL** (Web app ready & verified; Android APK packaging blocked by missing local toolchain and un-regenerated embedded assets)  
+**Historical status at this report's original review:** **PARTIAL**. The authoritative current pre-release review is `project-docs/WA_AGENT_FINAL_PRERELEASE_REVIEW.md`; its latest evidence supersedes this report's earlier environment and packaging states.
 **Change Control**: Workspace-only modifications. No Git commits, pushes, tags, signing keys, or releases created.
 
 ---
@@ -24,9 +24,9 @@
 | Bluetooth printer permissions | Removed cleanly in Phase 1 | DONE |
 | Release signing guard | Fails fast when untracked `keystore.properties` / CI env vars missing | DONE |
 | `cuyara-welcome.json` | `version: "1.0.0"`, `latestAppVersionCode: 1`, `WA AGENT` | DONE |
-| `android/app/src/main/assets/bot-runtime/server-bundle.cjs` | **MISSING** | BLOCKED / NOT BUILT |
-| `android/app/src/main/assets/web/index.html` | **STALE** (still contains old `CUYARA Core` title) | NEEDS REBUILD |
-| Android Debug APK (`./gradlew assembleDebug`) | Toolchain unavailable (`java`, `javac`, `gradle`, `adb`, `ANDROID_HOME` unset) | **NOT RUN** |
+| `android/app/src/main/assets/bot-runtime/server-bundle.cjs` | Present; latest bundle was inspected in the final integration validation | Historical row; see current review |
+| `android/app/src/main/assets/web/index.html` | Generated Android WebView entry present and references existing hashed assets | Historical row; see current review |
+| Android Debug APK (`./gradlew assembleDebug`) | Debug package built and artifact inspected in the final integration validation; no device install was performed | Historical row; see current review |
 
 ---
 
@@ -37,8 +37,8 @@
 | `tsc --noEmit` (`lint_applet`) | **PASSED (0 errors)** |
 | `vite build` (`compile_applet`) | **PASSED** |
 | Automated unit/integration tests (72+ checks) | **PASSED** (all active Phase 1–3, RVO, Forwarder, Studio, Security, Story, Navigation, Temp tests green) |
-| Legacy `server/fix007RuntimeAndSigning.test.ts` | Legacy v1.2.0 / `com.cuyara.core` / `server-bundle.cjs` assertions remain outdated (not deleted) |
-| Package manager normalization | `bun.lock` removed; npm standardized |
+| Legacy `server/fix007RuntimeAndSigning.test.ts` | Historical snapshot only; its release assertions were updated to WA-AGENT `1.0.0` / `wa.agent.cuya`. The current packaging contract test passed 10/10 in the final pre-release review. |
+| Package manager | Bun 1.4.5; existing `bun.lock` and frozen-lockfile verification passed in the final integration validation |
 | Dev server runtime | Running cleanly on port `3000` (`0.0.0.0`) |
 
 ---

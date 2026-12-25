@@ -201,7 +201,10 @@ import {
   executeRvoCommand,
   isRvoCommand,
   RVO_CACHE_MAX_AGE_MS,
+  shouldEmitRvoIngressDiagnostic,
+  unwrapViewOnceMessage,
 } from './rvoService.ts';
+import { hashRvoIdentifier } from './rvoDiagnostics.ts';
 import { StudioArchiveStore } from './studioArchive.ts';
 import {
   buildSafeStoryKey,
@@ -8173,7 +8176,15 @@ export class WhatsAppBotRuntime {
       return;
     }
 
-    this.messageMonitor.cacheMessage(msg);
+    const cacheResult = this.messageMonitor.cacheMessage(msg);
+    const incomingViewOnce = unwrapViewOnceMessage(msg.message);
+    if (shouldEmitRvoIngressDiagnostic(incomingViewOnce)) {
+      this.logger.push(
+        'INFO',
+        'VIEW_ONCE',
+        `[INCOMING MESSAGE] detection=${incomingViewOnce.viewOnceClassification} chatType=${isGroupTransportJid(remoteJid) ? 'GROUP' : 'PRIVATE'} chatHash=${hashRvoIdentifier(remoteJid)} senderHash=${hashRvoIdentifier(msg.key.participant || (msg as { participant?: string }).participant || remoteJid)} messageHash=${hashRvoIdentifier(msg.key.id)} mediaType=${incomingViewOnce.kind ?? 'UNKNOWN'} captionPresent=${String(Boolean(incomingViewOnce.caption))} payloadAvailability=${incomingViewOnce.mediaPayloadAvailability} receivedAtMs=${receivedAtMs} queueDelayMs=${queueDelayMs} lifecycle=${this.connectionState} stage=AFTER_DEDUP_CACHE_BEFORE_DISPATCH cache=${cacheResult.outcome}${cacheResult.reason ? `:${cacheResult.reason}` : ''} evicted=${cacheResult.evictedCount} evictionReason=${cacheResult.evictedCount ? 'CAPACITY_600' : 'NONE'}.`
+      );
+    }
 
     const summary = extractMessageSummary(msg.message);
     try {

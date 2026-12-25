@@ -495,6 +495,10 @@ async function main() {
     // Mirror Vite dist/ -> android/app/src/main/assets/web/ dengan filter anti-secret/keystore
     fs.rmSync(webAssetsDir, { recursive: true, force: true });
     copyFilteredTree(distDir, webAssetsDir, 'dist');
+    const webIndexPath = path.join(webAssetsDir, 'index.html');
+    if (fs.existsSync(webIndexPath)) {
+      fs.writeFileSync(webIndexPath, fs.readFileSync(webIndexPath, 'utf8').replace(/\r\n?/g, '\n'));
+    }
   }
 
   entries.sort((a, b) => a.name.localeCompare(b.name));

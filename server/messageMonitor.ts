@@ -1077,11 +1077,15 @@ export class MessageMonitor {
     return resolved.digits[0] ?? '';
   }
 
-  cacheMessage(msg: WAMessage): void {
+  cacheMessage(msg: WAMessage): { outcome: 'INSERTED' | 'SKIPPED'; reason?: string; evictedCount: number } {
     const id = msg.key.id;
     const remoteJid = msg.key.remoteJid || '';
-    if (!id || !msg.message || !remoteJid) return;
-    if (inspectProtocolOrEdit(msg.message, msg.key) !== null) return;
+    if (!id) return { outcome: 'SKIPPED', reason: 'NO_MESSAGE_ID', evictedCount: 0 };
+    if (!msg.message) return { outcome: 'SKIPPED', reason: 'NO_MESSAGE_BODY', evictedCount: 0 };
+    if (!remoteJid) return { outcome: 'SKIPPED', reason: 'NO_CHAT_ID', evictedCount: 0 };
+    if (inspectProtocolOrEdit(msg.message, msg.key) !== null) {
+      return { outcome: 'SKIPPED', reason: 'PROTOCOL_OR_EDIT', evictedCount: 0 };
+    }
 
     const summary = extractMessageSummary(msg.message);
     if (
@@ -1089,7 +1093,7 @@ export class MessageMonitor {
       summary.contentType === 'senderKeyDistributionMessage' ||
       summary.contentType === 'reactionMessage'
     ) {
-      return;
+      return { outcome: 'SKIPPED', reason: 'NON_USER_MESSAGE', evictedCount: 0 };
     }
 
     const { senderJid, senderDigits, senderName } = this.resolveSenderDisplay(msg);
@@ -1110,12 +1114,16 @@ export class MessageMonitor {
       rawMessage: msg,
     });
 
+    let evictedCount = 0;
     while (this.messageCache.size > 600) {
       const oldestKey = this.messageCache.keys().next().value;
-      if (oldestKey) this.messageCache.delete(oldestKey);
-      else break;
+      if (oldestKey) {
+        this.messageCache.delete(oldestKey);
+        evictedCount += 1;
+      } else break;
     }
     this.schedulePersistedCacheSave();
+    return { outcome: 'INSERTED', evictedCount };
   }
 
   private normalizeComparableCacheJid(jid: string | null | undefined): string {
@@ -1135,6 +1143,7 @@ export class MessageMonitor {
   ): {
     entry: CachedAuditMessage | null;
     missReason: 'HIT' | 'NOT_IN_CACHE' | 'EXPIRED' | 'NO_MEDIA_PAYLOAD' | 'JID_MISMATCH';
+    ageMs?: number;
   } {
     const cleanId = String(messageId ?? '').trim();
     if (!cleanId) return { entry: null, missReason: 'NOT_IN_CACHE' };
@@ -1147,8 +1156,9 @@ export class MessageMonitor {
           ? entry.cachedAtMs
           : entry.timestampMs ?? 0;
       if (referenceMs <= 0 || Date.now() - referenceMs > options.maxAgeMs) {
+        const ageMs = referenceMs > 0 ? Math.max(0, Date.now() - referenceMs) : undefined;
         this.messageCache.delete(cleanId);
-        return { entry: null, missReason: 'EXPIRED' };
+        return { entry: null, missReason: 'EXPIRED', ageMs };
       }
     }
 
@@ -1170,7 +1180,15 @@ export class MessageMonitor {
       }
     }
 
-    return { entry, missReason: 'HIT' };
+    const referenceMs =
+      typeof entry.cachedAtMs === 'number' && entry.cachedAtMs > 0
+        ? entry.cachedAtMs
+        : entry.timestampMs ?? 0;
+    return {
+      entry,
+      missReason: 'HIT',
+      ...(referenceMs > 0 ? { ageMs: Math.max(0, Date.now() - referenceMs) } : {}),
+    };
   }
 
   getCachedMessage(

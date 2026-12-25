@@ -218,6 +218,7 @@ test('First-pairing defaults and MultiBot config preservation match specificatio
   assert.equal(DEFAULT_SERVER_CONFIG.antiTelpon, false);
   assert.equal(DEFAULT_SERVER_CONFIG.autoKickStory, false);
   assert.equal(DEFAULT_SERVER_CONFIG.viewOnce, true);
+  assert.equal('viewOnceDiagnosticCaptionEnabled' in DEFAULT_SERVER_CONFIG, false);
   assert.equal(DEFAULT_SERVER_CONFIG.antiDeleteMessage, true);
   assert.equal(DEFAULT_SERVER_CONFIG.antiEditMessage, true);
   assert.equal(DEFAULT_AUTOREADSTORY_CONFIG.accessMode, 'SELF');

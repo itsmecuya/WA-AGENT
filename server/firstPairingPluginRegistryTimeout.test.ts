@@ -170,7 +170,9 @@ test('Scenario 2: Slow /api/bot/plugins/registry that eventually responds succee
   const dir = makeTempDir('cuyara-fp-s2-');
   const cm = new ConfigManager(dir);
   const logger = new StructuredBotLogger();
-  const host = new OpenPluginHost(dir, cm, logger);
+  const pluginsDir = path.join(dir, 'plugins-fixture');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const host = new OpenPluginHost(dir, cm, logger, pluginsDir);
   await host.initializeAll();
 
   const app = express();

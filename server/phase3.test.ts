@@ -203,7 +203,14 @@ test('ForwardingRouter supports category rules and fallback categories, while Me
       pushName: 'Pelanggan VIP',
       message: { conversation: 'Pesan awal prioritas' },
     };
-    monitor.cacheMessage(msg);
+    assert.deepEqual(monitor.cacheMessage(msg), { outcome: 'INSERTED', evictedCount: 0 });
+    const cacheLookup = monitor.inspectCacheLookup('LID_MSG_1', {
+      expectedRemoteJid: '998877665544@lid',
+      maxAgeMs: 60_000,
+    });
+    assert.equal(cacheLookup.missReason, 'HIT');
+    assert.equal(cacheLookup.entry?.id, 'LID_MSG_1');
+    assert.equal(typeof cacheLookup.ageMs, 'number');
     await monitor.handlePriorityPersonalChat(mockSock, msg);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].jid, '120363555666777@g.us');

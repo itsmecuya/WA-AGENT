@@ -1,6 +1,6 @@
-# Changelog — CUYARA Core
+# WA-AGENT Changelog and Upstream History
 
-All notable releases of **CUYARA Core** (`com.cuyara.core`) are documented here. Dates and test counts reflect verified workspace records only.
+WA-AGENT release identity is `wa.agent.cuya`, version `1.0.0` (versionCode `1`). Entries below preserve the historical **CUYARA Core** (`com.cuyara.core`) upstream release record from which this project was derived; they are not WA-AGENT releases. Dates and test counts reflect verified workspace records only.
 
 ---
 
@@ -44,7 +44,7 @@ All notable releases of **CUYARA Core** (`com.cuyara.core`) are documented here.
 - **Safe Screenshots:** Verified all captured screenshots contain zero active QR codes, phone numbers, session credentials, tokens, or API keys.
 
 ### Technical
-- **Android Asset Bundler (`npm run bundle:android-assets`):** Regenerates `server-bundle.cjs`, `build-stamp.json` (schema version `2`, `appVersionName: "1.2.0"`, `appVersionCode: 3`), `android/app/src/main/assets/web/`, and `android/app/src/main/assets/project.zip` directly from `android/app/build.gradle.kts` without manual edits to `build-stamp.json`.
+- **Android Asset Bundler (`bun run bundle:android-assets`):** Regenerates `server-bundle.cjs`, `build-stamp.json` (schema version `2`, `appVersionName: "1.2.0"`, `appVersionCode: 3`), `android/app/src/main/assets/web/`, and `android/app/src/main/assets/project.zip` directly from `android/app/build.gradle.kts` without manual edits to `build-stamp.json`.
 - **No Backend/Native Contract Changes:** Preserved `com.cuyara.core`, Baileys `7.0.2`, Javet `6.0.4`, Remote Control relay protocol, signing configuration, and GitHub Actions workflows untouched.
 
 ### Testing

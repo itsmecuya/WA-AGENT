@@ -41,8 +41,9 @@ See [project-docs/WA_AGENT_PHASE_1_REPORT.md](project-docs/WA_AGENT_PHASE_1_REPO
 ## Scripts
 
 ```bash
-npm install
-npm run dev       # Start Express + Vite dev server on port 3000
-npm run build     # Build frontend bundle into dist/
-npm run lint      # Type-check with tsc --noEmit
+# Use Bun 1.4.5 and install exactly from the committed lockfile.
+bun install --frozen-lockfile
+bun run dev       # Start Express + Vite dev server on port 3000
+bun run build     # Build frontend bundle into dist/
+bun run lint      # Type-check with tsc --noEmit
 ```

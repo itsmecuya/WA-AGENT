@@ -26216,7 +26216,7 @@ var require_websocket = __commonJS({
     var net4 = require("net");
     var querystring = require("querystring");
     var tls = require("tls");
-    var { randomBytes: randomBytes9, createHash: createHash6 } = require("crypto");
+    var { randomBytes: randomBytes10, createHash: createHash6 } = require("crypto");
     var { Duplex, Readable: Readable4 } = require("stream");
     var { URL: URL4 } = require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -26770,7 +26770,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes9(16).toString("base64");
+      const key = randomBytes10(16).toString("base64");
       const request = isSecure ? https3.request : http6.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -33162,7 +33162,7 @@ var require_session_cipher = __commonJS({
     var errors = require_errors();
     var protobufs = require_protobufs();
     var queueJob = require_queue_job();
-    var VERSION = 3;
+    var VERSION2 = 3;
     function assertBuffer(value) {
       if (!(value instanceof Buffer)) {
         throw TypeError(`Expected Buffer instead of: ${value.constructor.name}`);
@@ -33239,11 +33239,11 @@ var require_session_cipher = __commonJS({
           const macInput = Buffer.alloc(msgBuf.byteLength + 33 * 2 + 1);
           macInput.set(ourIdentityKey.pubKey);
           macInput.set(session.indexInfo.remoteIdentityKey, 33);
-          macInput[33 * 2] = this._encodeTupleByte(VERSION, VERSION);
+          macInput[33 * 2] = this._encodeTupleByte(VERSION2, VERSION2);
           macInput.set(msgBuf, 33 * 2 + 1);
           const mac = crypto36.calculateMAC(keys[1], macInput);
           const result = Buffer.alloc(msgBuf.byteLength + 9);
-          result[0] = this._encodeTupleByte(VERSION, VERSION);
+          result[0] = this._encodeTupleByte(VERSION2, VERSION2);
           result.set(msgBuf, 1);
           result.set(mac.slice(0, 8), msgBuf.byteLength + 1);
           await this.storeRecord(record);
@@ -33261,7 +33261,7 @@ var require_session_cipher = __commonJS({
               preKeyMsg.preKeyId = session.pendingPreKey.preKeyId;
             }
             body = Buffer.concat([
-              Buffer.from([this._encodeTupleByte(VERSION, VERSION)]),
+              Buffer.from([this._encodeTupleByte(VERSION2, VERSION2)]),
               Buffer.from(
                 protobufs.PreKeyWhisperMessage.encode(preKeyMsg).finish()
               )
@@ -33377,7 +33377,7 @@ var require_session_cipher = __commonJS({
         const macInput = Buffer.alloc(messageProto.byteLength + 33 * 2 + 1);
         macInput.set(session.indexInfo.remoteIdentityKey);
         macInput.set(ourIdentityKey.pubKey, 33);
-        macInput[33 * 2] = this._encodeTupleByte(VERSION, VERSION);
+        macInput[33 * 2] = this._encodeTupleByte(VERSION2, VERSION2);
         macInput.set(messageProto, 33 * 2 + 1);
         crypto36.verifyMAC(macInput, keys[1], messageBuffer.slice(-8), 8);
         const plaintext = crypto36.decrypt(keys[0], message.ciphertext, keys[2].slice(0, 16));
@@ -149804,7 +149804,7 @@ module.exports = __toCommonJS(server_exports);
 })();
 
 // server.ts
-var import_node_crypto34 = __toESM(require("node:crypto"), 1);
+var import_node_crypto35 = __toESM(require("node:crypto"), 1);
 var import_express2 = __toESM(require_express2(), 1);
 var import_node_fs49 = __toESM(require("node:fs"), 1);
 var import_node_http4 = __toESM(require("node:http"), 1);
@@ -149823,7 +149823,7 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 var wrapper_default = import_websocket.default;
 
 // server/apiController.ts
-var import_node_crypto31 = __toESM(require("node:crypto"), 1);
+var import_node_crypto32 = __toESM(require("node:crypto"), 1);
 var import_node_fs48 = __toESM(require("node:fs"), 1);
 var import_node_path43 = __toESM(require("node:path"), 1);
 var import_express = __toESM(require_express2(), 1);
@@ -272049,11 +272049,15 @@ var MessageMonitor = class {
   cacheMessage(msg) {
     const id = msg.key.id;
     const remoteJid = msg.key.remoteJid || "";
-    if (!id || !msg.message || !remoteJid) return;
-    if (inspectProtocolOrEdit(msg.message, msg.key) !== null) return;
+    if (!id) return { outcome: "SKIPPED", reason: "NO_MESSAGE_ID", evictedCount: 0 };
+    if (!msg.message) return { outcome: "SKIPPED", reason: "NO_MESSAGE_BODY", evictedCount: 0 };
+    if (!remoteJid) return { outcome: "SKIPPED", reason: "NO_CHAT_ID", evictedCount: 0 };
+    if (inspectProtocolOrEdit(msg.message, msg.key) !== null) {
+      return { outcome: "SKIPPED", reason: "PROTOCOL_OR_EDIT", evictedCount: 0 };
+    }
     const summary = extractMessageSummary(msg.message);
     if (summary.contentType === "protocolMessage" || summary.contentType === "senderKeyDistributionMessage" || summary.contentType === "reactionMessage") {
-      return;
+      return { outcome: "SKIPPED", reason: "NON_USER_MESSAGE", evictedCount: 0 };
     }
     const { senderJid, senderDigits, senderName } = this.resolveSenderDisplay(msg);
     const timestampMs = extractEventTimestampMs(msg.messageTimestamp);
@@ -272071,12 +272075,16 @@ var MessageMonitor = class {
       summary,
       rawMessage: msg
     });
+    let evictedCount = 0;
     while (this.messageCache.size > 600) {
       const oldestKey = this.messageCache.keys().next().value;
-      if (oldestKey) this.messageCache.delete(oldestKey);
-      else break;
+      if (oldestKey) {
+        this.messageCache.delete(oldestKey);
+        evictedCount += 1;
+      } else break;
     }
     this.schedulePersistedCacheSave();
+    return { outcome: "INSERTED", evictedCount };
   }
   normalizeComparableCacheJid(jid) {
     const raw = String(jid ?? "").trim();
@@ -272094,10 +272102,11 @@ var MessageMonitor = class {
     const entry = this.messageCache.get(cleanId);
     if (!entry) return { entry: null, missReason: "NOT_IN_CACHE" };
     if (typeof options?.maxAgeMs === "number" && Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0) {
-      const referenceMs = typeof entry.cachedAtMs === "number" && entry.cachedAtMs > 0 ? entry.cachedAtMs : entry.timestampMs ?? 0;
-      if (referenceMs <= 0 || Date.now() - referenceMs > options.maxAgeMs) {
+      const referenceMs2 = typeof entry.cachedAtMs === "number" && entry.cachedAtMs > 0 ? entry.cachedAtMs : entry.timestampMs ?? 0;
+      if (referenceMs2 <= 0 || Date.now() - referenceMs2 > options.maxAgeMs) {
+        const ageMs = referenceMs2 > 0 ? Math.max(0, Date.now() - referenceMs2) : void 0;
         this.messageCache.delete(cleanId);
-        return { entry: null, missReason: "EXPIRED" };
+        return { entry: null, missReason: "EXPIRED", ageMs };
       }
     }
     if (options?.expectedRemoteJid) {
@@ -272117,7 +272126,12 @@ var MessageMonitor = class {
         return { entry: null, missReason: "JID_MISMATCH" };
       }
     }
-    return { entry, missReason: "HIT" };
+    const referenceMs = typeof entry.cachedAtMs === "number" && entry.cachedAtMs > 0 ? entry.cachedAtMs : entry.timestampMs ?? 0;
+    return {
+      entry,
+      missReason: "HIT",
+      ...referenceMs > 0 ? { ageMs: Math.max(0, Date.now() - referenceMs) } : {}
+    };
   }
   getCachedMessage(messageId, options) {
     return this.inspectCacheLookup(messageId, options).entry;
@@ -274997,6 +275011,137 @@ var NativeQuickReplyTestController = class {
   }
 };
 
+// server/rvoDiagnostics.ts
+var import_node_crypto7 = require("node:crypto");
+var correlationKey = (0, import_node_crypto7.randomBytes)(32);
+function hashRvoIdentifier(value) {
+  const normalized = String(value ?? "").trim();
+  return normalized ? (0, import_node_crypto7.createHmac)("sha256", correlationKey).update(normalized).digest("hex").slice(0, 16) : "none";
+}
+
+// server/rvoClassification.ts
+var VIEW_ONCE_WRAPPER_KEYS = ["viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension"];
+var RECURSIVE_WRAPPER_KEYS = [
+  "ephemeralMessage",
+  "viewOnceMessage",
+  "viewOnceMessageV2",
+  "viewOnceMessageV2Extension",
+  "documentWithCaptionMessage",
+  "editedMessage",
+  "associatedChildMessage",
+  "groupStatusMessage",
+  "groupStatusMessageV2",
+  "statusMentionMessage",
+  "deviceSentMessage"
+];
+var MESSAGE_CONTENT_KEYS = /* @__PURE__ */ new Set([
+  "conversation",
+  "extendedTextMessage",
+  "imageMessage",
+  "videoMessage",
+  "ptvMessage",
+  "audioMessage",
+  "documentMessage",
+  "stickerMessage",
+  "contactMessage",
+  "contactsArrayMessage",
+  "locationMessage",
+  "liveLocationMessage",
+  "reactionMessage",
+  "pollCreationMessage",
+  "pollUpdateMessage",
+  "buttonsMessage",
+  "buttonsResponseMessage",
+  "listMessage",
+  "listResponseMessage",
+  "templateMessage",
+  "templateButtonReplyMessage",
+  "interactiveMessage",
+  "interactiveResponseMessage",
+  "protocolMessage",
+  "senderKeyDistributionMessage",
+  "call",
+  "chat",
+  "groupInviteMessage",
+  "keepInChatMessage",
+  "requestPhoneNumberMessage",
+  "editedMessage",
+  "pinInChatMessage",
+  "secretEncryptedMessage"
+]);
+function hasMediaPayload(media) {
+  const key = media.mediaKey;
+  return key instanceof Uint8Array && key.byteLength > 0 || Array.isArray(key) && key.length > 0 || typeof key === "string" && key.trim().length > 0 || typeof media.directPath === "string" && media.directPath.trim().length > 0 || typeof media.url === "string" && media.url.trim().length > 0;
+}
+function unwrapViewOnceMessage(rawMsg) {
+  if (!rawMsg || typeof rawMsg !== "object") {
+    return { unwrapped: null, isViewOnce: false, viewOnceClassification: "VIEW_ONCE_CLASSIFICATION_UNKNOWN", contentType: "", kind: null, mimeType: "", hasMediaPayload: false, mediaPayloadAvailability: "MEDIA_PAYLOAD_UNAVAILABLE" };
+  }
+  let isViewOnce = false;
+  let malformedViewOnceWrapper = false;
+  let current = rawMsg;
+  let traversalComplete = false;
+  for (let depth = 0; depth < 12; depth += 1) {
+    for (const key of VIEW_ONCE_WRAPPER_KEYS) {
+      if (current[key] == null) continue;
+      const wrapper = current[key];
+      if (typeof wrapper === "object" && wrapper && typeof wrapper.message === "object" && wrapper.message) isViewOnce = true;
+      else malformedViewOnceWrapper = true;
+    }
+    let next;
+    for (const key of RECURSIVE_WRAPPER_KEYS) {
+      const container = current[key];
+      if (container && typeof container === "object") {
+        const message = container.message;
+        if (message && typeof message === "object") {
+          next = message;
+          break;
+        }
+      }
+    }
+    if (next) {
+      current = next;
+      continue;
+    }
+    traversalComplete = true;
+    break;
+  }
+  const image = current.imageMessage;
+  const video = current.videoMessage ?? current.ptvMessage;
+  const audio = current.audioMessage;
+  let kind = null;
+  let media;
+  if (image && typeof image === "object") {
+    media = image;
+    kind = "IMAGE";
+  } else if (video && typeof video === "object") {
+    media = video;
+    kind = "VIDEO";
+  } else if (audio && typeof audio === "object") {
+    media = audio;
+    kind = "AUDIO";
+  }
+  if (media?.viewOnce === true) isViewOnce = true;
+  const contentType = Object.keys(current).find((key) => MESSAGE_CONTENT_KEYS.has(key) && current[key] != null) ?? "";
+  const available = media ? hasMediaPayload(media) : false;
+  return {
+    unwrapped: current,
+    isViewOnce,
+    viewOnceClassification: isViewOnce ? "VIEW_ONCE_DETECTED" : traversalComplete && !malformedViewOnceWrapper && contentType ? "VIEW_ONCE_NOT_DETECTED" : "VIEW_ONCE_CLASSIFICATION_UNKNOWN",
+    contentType: contentType || (kind === "IMAGE" ? "imageMessage" : kind === "VIDEO" ? current.videoMessage ? "videoMessage" : "ptvMessage" : kind === "AUDIO" ? "audioMessage" : ""),
+    kind,
+    mimeType: typeof media?.mimetype === "string" ? media.mimetype : kind === "IMAGE" ? "image/jpeg" : kind === "VIDEO" ? "video/mp4" : kind === "AUDIO" ? "audio/ogg; codecs=opus" : "",
+    ...typeof media?.caption === "string" && media.caption.length ? { caption: media.caption } : {},
+    ...kind === "AUDIO" ? { ptt: Boolean(audio?.ptt) } : {},
+    ...kind === "VIDEO" ? { gifPlayback: Boolean(video?.gifPlayback) } : {},
+    hasMediaPayload: available,
+    mediaPayloadAvailability: available ? "MEDIA_PAYLOAD_AVAILABLE" : "MEDIA_PAYLOAD_UNAVAILABLE"
+  };
+}
+function shouldEmitRvoIngressDiagnostic(result) {
+  return result.viewOnceClassification !== "VIEW_ONCE_NOT_DETECTED" || result.kind !== null;
+}
+
 // server/rvoService.ts
 var RVO_COMMAND_NAME = "rvo";
 var RVO_COMMAND_ALIASES = [
@@ -275036,24 +275181,6 @@ function deriveRvoDiagnosticStatus(result) {
       return "MEDIA_UNAVAILABLE";
   }
 }
-var VIEW_ONCE_WRAPPER_KEYS = [
-  "viewOnceMessage",
-  "viewOnceMessageV2",
-  "viewOnceMessageV2Extension"
-];
-var RECURSIVE_WRAPPER_KEYS = [
-  "ephemeralMessage",
-  "viewOnceMessage",
-  "viewOnceMessageV2",
-  "viewOnceMessageV2Extension",
-  "documentWithCaptionMessage",
-  "editedMessage",
-  "associatedChildMessage",
-  "groupStatusMessage",
-  "groupStatusMessageV2",
-  "statusMentionMessage",
-  "deviceSentMessage"
-];
 var CONTEXT_INFO_KEYS = [
   "extendedTextMessage",
   "imageMessage",
@@ -275095,114 +275222,6 @@ function extractUserDigits(jid) {
 function safeSenderLabel(rawName) {
   const clean = String(rawName ?? "").trim().replace(/\d{6,}/g, "[redacted]");
   return clean || "Kontak";
-}
-function isMediaPayloadPresent(mediaObj) {
-  if (!mediaObj || typeof mediaObj !== "object") return false;
-  const mediaKey = mediaObj.mediaKey;
-  const hasKey = mediaKey instanceof Uint8Array && mediaKey.byteLength > 0 || Array.isArray(mediaKey) && mediaKey.length > 0 || typeof mediaKey === "string" && mediaKey.trim().length > 0;
-  const hasDirectPath = typeof mediaObj.directPath === "string" && mediaObj.directPath.trim().length > 0;
-  const hasUrl = typeof mediaObj.url === "string" && mediaObj.url.trim().length > 0;
-  return hasKey || hasDirectPath || hasUrl;
-}
-function unwrapViewOnceMessage(rawMsg) {
-  if (!rawMsg || typeof rawMsg !== "object") {
-    return {
-      unwrapped: null,
-      isViewOnce: false,
-      contentType: "",
-      kind: null,
-      mimeType: "",
-      hasMediaPayload: false
-    };
-  }
-  let isViewOnce = false;
-  let current = rawMsg;
-  for (let depth = 0; depth < 12 && current && typeof current === "object"; depth += 1) {
-    const record = current;
-    for (const voKey of VIEW_ONCE_WRAPPER_KEYS) {
-      if (record[voKey]) {
-        isViewOnce = true;
-      }
-    }
-    let next;
-    for (const key of RECURSIVE_WRAPPER_KEYS) {
-      const container = record[key];
-      if (container && typeof container === "object" && container.message) {
-        next = container.message;
-        break;
-      }
-    }
-    if (next) {
-      current = next;
-      continue;
-    }
-    const innerUnwrapped = unwrapMessageContainers(current);
-    if (innerUnwrapped && innerUnwrapped !== current) {
-      current = innerUnwrapped;
-      continue;
-    }
-    const extracted = extractMessageContent(current);
-    if (extracted && extracted !== current) {
-      current = extracted;
-      continue;
-    }
-    break;
-  }
-  if (!current || typeof current !== "object") {
-    return {
-      unwrapped: null,
-      isViewOnce,
-      contentType: "",
-      kind: null,
-      mimeType: "",
-      hasMediaPayload: false
-    };
-  }
-  const contentType = getContentType(current) ?? "";
-  let kind = null;
-  let mimeType = "";
-  let caption;
-  let ptt;
-  let gifPlayback;
-  let hasMediaPayload = false;
-  if (current.imageMessage) {
-    const img = current.imageMessage;
-    if (img.viewOnce) isViewOnce = true;
-    kind = "IMAGE";
-    mimeType = img.mimetype || "image/jpeg";
-    if (typeof img.caption === "string" && img.caption.length > 0) {
-      caption = img.caption;
-    }
-    hasMediaPayload = isMediaPayloadPresent(img);
-  } else if (current.videoMessage || current.ptvMessage) {
-    const vid = current.videoMessage ?? current.ptvMessage;
-    if (vid.viewOnce) isViewOnce = true;
-    kind = "VIDEO";
-    mimeType = vid.mimetype || "video/mp4";
-    if (typeof vid.caption === "string" && vid.caption.length > 0) {
-      caption = vid.caption;
-    }
-    gifPlayback = Boolean(vid.gifPlayback);
-    hasMediaPayload = isMediaPayloadPresent(vid);
-  } else if (current.audioMessage) {
-    const aud = current.audioMessage;
-    if (aud.viewOnce) isViewOnce = true;
-    kind = "AUDIO";
-    mimeType = aud.mimetype || "audio/ogg; codecs=opus";
-    ptt = Boolean(aud.ptt);
-    hasMediaPayload = isMediaPayloadPresent(aud);
-  }
-  return {
-    unwrapped: current,
-    isViewOnce,
-    contentType: contentType || (current.imageMessage ? "imageMessage" : current.videoMessage ? "videoMessage" : current.ptvMessage ? "ptvMessage" : current.audioMessage ? "audioMessage" : ""),
-    kind,
-    mimeType,
-    caption,
-    ptt,
-    gifPlayback,
-    hasMediaPayload
-  };
 }
 function extractQuotedReplyRef(msg) {
   if (!msg?.message || typeof msg.message !== "object") return null;
@@ -275387,6 +275406,7 @@ async function executeRvoCommandCore(deps) {
   try {
     let cachedEntry = null;
     let cacheMissReason = "NOT_IN_CACHE";
+    let cacheAgeMs;
     if (stanzaId) {
       if (typeof messageMonitor.inspectCacheLookup === "function") {
         const lookup = messageMonitor.inspectCacheLookup(stanzaId, {
@@ -275396,6 +275416,7 @@ async function executeRvoCommandCore(deps) {
         });
         cachedEntry = lookup.entry;
         cacheMissReason = lookup.missReason;
+        cacheAgeMs = lookup.ageMs;
       } else {
         cachedEntry = messageMonitor.getCachedMessage(stanzaId, {
           expectedRemoteJid: remoteJid,
@@ -275407,6 +275428,11 @@ async function executeRvoCommandCore(deps) {
     }
     const quotedInfo = quotedRef.quotedMessage ? unwrapViewOnceMessage(quotedRef.quotedMessage) : null;
     const cachedInfo = cachedEntry?.rawMessage?.message ? unwrapViewOnceMessage(cachedEntry.rawMessage.message) : null;
+    logger.push(
+      "INFO",
+      "VIEW_ONCE",
+      `[RVO CACHE LOOKUP] messageHash=${hashRvoIdentifier(stanzaId)} chatHash=${hashRvoIdentifier(quotedRef.remoteJid || remoteJid)} result=${cacheMissReason} ageMs=${cacheAgeMs ?? "unknown"} payloadFieldsPresent=${String(Boolean(cachedInfo?.hasMediaPayload || quotedInfo?.hasMediaPayload))}.`
+    );
     const isRestartPersistedMediaStub = Boolean(
       cachedEntry && (!cachedEntry.rawMessage?.message || cachedEntry.summary?.mediaKind && (!cachedInfo || !cachedInfo.kind && !cachedInfo.hasMediaPayload))
     );
@@ -275433,7 +275459,7 @@ async function executeRvoCommandCore(deps) {
           logger.push(
             "WARN",
             "VIEW_ONCE",
-            `RVO melewati entri media index (${stanzaId}): validasi chat/sumber tidak cocok.`
+            `RVO melewati entri media index (messageHash=${hashRvoIdentifier(stanzaId)}): validasi chat/sumber tidak cocok.`
           );
         } else if (item.kind === "IMAGE" || item.kind === "VIDEO" || item.kind === "AUDIO") {
           const preservedCaption2 = quotedInfo?.caption ?? cachedInfo?.caption ?? normalizeCaption(item.caption);
@@ -278825,10 +278851,10 @@ Balas pesan/media di WhatsApp dengan *${prefix}save* untuk menyimpannya secara l
 };
 
 // server/configMigration.ts
-var import_node_crypto8 = __toESM(require("node:crypto"), 1);
+var import_node_crypto9 = __toESM(require("node:crypto"), 1);
 
 // server/smartResponder.ts
-var import_node_crypto7 = __toESM(require("node:crypto"), 1);
+var import_node_crypto8 = __toESM(require("node:crypto"), 1);
 var import_node_fs12 = __toESM(require("node:fs"), 1);
 var import_node_path9 = __toESM(require("node:path"), 1);
 var DAY_NAMES_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
@@ -278977,7 +279003,7 @@ var SmartResponderManager = class {
   replaceAll(snapshot) {
     if (Array.isArray(snapshot.rules)) {
       this.rules = snapshot.rules.slice(0, MAX_RULES).map((r3) => ({
-        id: String(r3.id || `ar_${import_node_crypto7.default.randomBytes(4).toString("hex")}`),
+        id: String(r3.id || `ar_${import_node_crypto8.default.randomBytes(4).toString("hex")}`),
         name: String(r3.name || "Aturan Auto-Reply").trim().slice(0, 80),
         enabled: r3.enabled !== false,
         keywords: (Array.isArray(r3.keywords) ? r3.keywords : []).map((k) => String(k).trim().toLowerCase()).filter(Boolean).slice(0, 30),
@@ -279038,7 +279064,7 @@ var SmartResponderManager = class {
       throw new Error(`Maksimal ${MAX_RULES} aturan auto-reply tercapai.`);
     }
     const created = {
-      id: `ar_${import_node_crypto7.default.randomBytes(5).toString("hex")}`,
+      id: `ar_${import_node_crypto8.default.randomBytes(5).toString("hex")}`,
       name,
       enabled: input.enabled !== false,
       keywords,
@@ -279209,10 +279235,10 @@ function encryptBackupBundle(bundle, passphrase) {
   if (secret.length > MAX_PASSPHRASE_LENGTH) {
     throw new Error(`Password backup maksimal ${MAX_PASSPHRASE_LENGTH} karakter.`);
   }
-  const salt = import_node_crypto7.default.randomBytes(16);
-  const iv = import_node_crypto7.default.randomBytes(12);
-  const key = import_node_crypto7.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-  const cipher = import_node_crypto7.default.createCipheriv("aes-256-gcm", key, iv);
+  const salt = import_node_crypto8.default.randomBytes(16);
+  const iv = import_node_crypto8.default.randomBytes(12);
+  const key = import_node_crypto8.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = import_node_crypto8.default.createCipheriv("aes-256-gcm", key, iv);
   const plaintext = Buffer.from(JSON.stringify(bundle), "utf8");
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const authTag = cipher.getAuthTag();
@@ -279248,8 +279274,8 @@ function decryptBackupBundle(envelope, passphrase) {
     throw new Error("Struktur kriptografi backup rusak atau korup.");
   }
   try {
-    const key = import_node_crypto7.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-    const decipher = import_node_crypto7.default.createDecipheriv("aes-256-gcm", key, iv);
+    const key = import_node_crypto8.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+    const decipher = import_node_crypto8.default.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     const parsed = JSON.parse(decrypted.toString("utf8"));
@@ -279613,10 +279639,10 @@ function exportEncryptedConfigMigration(params) {
     sourceProduct: params.sourceProduct,
     includeSections: params.includeSections
   });
-  const salt = import_node_crypto8.default.randomBytes(16);
-  const iv = import_node_crypto8.default.randomBytes(12);
-  const key = import_node_crypto8.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-  const cipher = import_node_crypto8.default.createCipheriv("aes-256-gcm", key, iv);
+  const salt = import_node_crypto9.default.randomBytes(16);
+  const iv = import_node_crypto9.default.randomBytes(12);
+  const key = import_node_crypto9.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = import_node_crypto9.default.createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(CONFIG_MIGRATION_AAD, "utf8"));
   const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -279735,8 +279761,8 @@ function decryptMigrationEnvelope(envelopeOrPayload, passphrase) {
     }
     let decryptedUtf8 = "";
     try {
-      const key = import_node_crypto8.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-      const decipher = import_node_crypto8.default.createDecipheriv("aes-256-gcm", key, iv);
+      const key = import_node_crypto9.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+      const decipher = import_node_crypto9.default.createDecipheriv("aes-256-gcm", key, iv);
       decipher.setAAD(Buffer.from(env2.aad || CONFIG_MIGRATION_AAD, "utf8"));
       decipher.setAuthTag(authTag);
       const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
@@ -280662,7 +280688,7 @@ function applyConfigMigration(params) {
 }
 
 // server/fullMigration.ts
-var import_node_crypto9 = __toESM(require("node:crypto"), 1);
+var import_node_crypto10 = __toESM(require("node:crypto"), 1);
 var import_node_fs13 = __toESM(require("node:fs"), 1);
 var import_node_path10 = __toESM(require("node:path"), 1);
 var import_node_zlib2 = __toESM(require("node:zlib"), 1);
@@ -280833,7 +280859,7 @@ function exportEncryptedFullMigration(params) {
     bots: botBundles
   };
   const jsonBytes = Buffer.from(JSON.stringify(payload), "utf8");
-  const payloadSha256 = import_node_crypto9.default.createHash("sha256").update(jsonBytes).digest("hex");
+  const payloadSha256 = import_node_crypto10.default.createHash("sha256").update(jsonBytes).digest("hex");
   const compressed = import_node_zlib2.default.gzipSync(jsonBytes, { level: 6 });
   const kdfParams = {
     algorithm: "scrypt",
@@ -280842,14 +280868,14 @@ function exportEncryptedFullMigration(params) {
     p: 1,
     keyLen: 32
   };
-  const salt = import_node_crypto9.default.randomBytes(16);
-  const iv = import_node_crypto9.default.randomBytes(12);
-  const key = import_node_crypto9.default.scryptSync(secret, salt, kdfParams.keyLen, {
+  const salt = import_node_crypto10.default.randomBytes(16);
+  const iv = import_node_crypto10.default.randomBytes(12);
+  const key = import_node_crypto10.default.scryptSync(secret, salt, kdfParams.keyLen, {
     N: kdfParams.N,
     r: kdfParams.r,
     p: kdfParams.p
   });
-  const cipher = import_node_crypto9.default.createCipheriv("aes-256-gcm", key, iv);
+  const cipher = import_node_crypto10.default.createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(FULL_MIGRATION_AAD, "utf8"));
   const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
   const authTag = cipher.getAuthTag();
@@ -280933,8 +280959,8 @@ function decryptAndVerifyFullMigration(params) {
   }
   let decompressed;
   try {
-    const key = import_node_crypto9.default.scryptSync(secret, salt, kdfLen, { N: kdfN, r: kdfR, p: kdfP });
-    const decipher = import_node_crypto9.default.createDecipheriv("aes-256-gcm", key, iv);
+    const key = import_node_crypto10.default.scryptSync(secret, salt, kdfLen, { N: kdfN, r: kdfR, p: kdfP });
+    const decipher = import_node_crypto10.default.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAAD(
       Buffer.from(
         typeof raw.aad === "string" && raw.aad ? raw.aad : FULL_MIGRATION_AAD,
@@ -280950,7 +280976,7 @@ function decryptAndVerifyFullMigration(params) {
       "Gagal mendekripsi arsip migrasi. Passphrase salah atau berkas telah dimodifikasi/rusak."
     );
   }
-  const actualSha = import_node_crypto9.default.createHash("sha256").update(decompressed).digest("hex");
+  const actualSha = import_node_crypto10.default.createHash("sha256").update(decompressed).digest("hex");
   if (typeof raw.payloadSha256 === "string" && raw.payloadSha256 && raw.payloadSha256 !== actualSha) {
     throw new FullMigrationError(
       "INTEGRITY_CHECK_FAILED",
@@ -281099,7 +281125,7 @@ async function stageAndVerifySessionDirectory(params) {
     namespace: params.botId === "default" ? "default" : params.botId,
     registered: true,
     meIdMasked: params.session.meIdMasked,
-    credsSha256: import_node_crypto9.default.createHash("sha256").update(params.session.credsJson, "utf8").digest("hex"),
+    credsSha256: import_node_crypto10.default.createHash("sha256").update(params.session.credsJson, "utf8").digest("hex"),
     keysFilesCount: keyEntries.length,
     savedAtMs: now,
     backupUpdatedAtMs: now,
@@ -281119,7 +281145,7 @@ async function applyStagedSessionToTarget(stagedDir, targetSessionDir) {
   const resolvedStaged = import_node_path10.default.resolve(stagedDir);
   const resolvedTarget = import_node_path10.default.resolve(targetSessionDir);
   await import_node_fs13.default.promises.mkdir(import_node_path10.default.dirname(resolvedTarget), { recursive: true });
-  const oldBackupDir = `${resolvedTarget}._mig_old_${Date.now()}_${import_node_crypto9.default.randomBytes(3).toString("hex")}`;
+  const oldBackupDir = `${resolvedTarget}._mig_old_${Date.now()}_${import_node_crypto10.default.randomBytes(3).toString("hex")}`;
   let movedOldToBackup = false;
   try {
     if (import_node_fs13.default.existsSync(resolvedTarget)) {
@@ -281185,12 +281211,12 @@ function buildFeatureNextState(currentState, incomingFeatureState) {
 }
 
 // server/imageHostingService.ts
-var import_node_crypto11 = __toESM(require("node:crypto"), 1);
+var import_node_crypto12 = __toESM(require("node:crypto"), 1);
 var import_node_fs15 = __toESM(require("node:fs"), 1);
 var import_node_path12 = __toESM(require("node:path"), 1);
 
 // server/secretCrypto.ts
-var import_node_crypto10 = __toESM(require("node:crypto"), 1);
+var import_node_crypto11 = __toESM(require("node:crypto"), 1);
 var import_node_fs14 = __toESM(require("node:fs"), 1);
 var import_node_path11 = __toESM(require("node:path"), 1);
 var MASTER_KEY_FILE = ".cuyara_master.key";
@@ -281288,7 +281314,7 @@ var SecretCrypto = class {
     }
     const envSecret = (process.env.CUYARA_SECRET_KEY || "").trim();
     if (envSecret.length > 0) {
-      this.keyBuffer = import_node_crypto10.default.scryptSync(envSecret, "cuyara-core-secret-salt-v1", 32);
+      this.keyBuffer = import_node_crypto11.default.scryptSync(envSecret, "cuyara-core-secret-salt-v1", 32);
       this.storageMode = "ENV_SECRET";
       this.available = true;
       this.errorCode = "NONE";
@@ -281320,7 +281346,7 @@ var SecretCrypto = class {
       this.warning = this.diagnostic;
       return;
     }
-    const generated = import_node_crypto10.default.randomBytes(32);
+    const generated = import_node_crypto11.default.randomBytes(32);
     const tmpPath = `${keyFilePath}.tmp`;
     import_node_fs14.default.writeFileSync(tmpPath, generated.toString("base64"), { encoding: "utf8", mode: 384 });
     import_node_fs14.default.renameSync(tmpPath, keyFilePath);
@@ -281377,7 +281403,7 @@ var SecretCrypto = class {
       const iv = Buffer.from(parts[1], "hex");
       const tag = Buffer.from(parts[2], "hex");
       const ciphertext = Buffer.from(parts[3], "hex");
-      const decipher = import_node_crypto10.default.createDecipheriv("aes-256-gcm", decoded, iv);
+      const decipher = import_node_crypto11.default.createDecipheriv("aes-256-gcm", decoded, iv);
       decipher.setAuthTag(tag);
       const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
       return decrypted.toString("utf8");
@@ -281389,8 +281415,8 @@ var SecretCrypto = class {
     const key = this.assertAvailable();
     const clean = String(plainText ?? "");
     if (!clean) return "";
-    const iv = import_node_crypto10.default.randomBytes(12);
-    const cipher = import_node_crypto10.default.createCipheriv("aes-256-gcm", key, iv);
+    const iv = import_node_crypto11.default.randomBytes(12);
+    const cipher = import_node_crypto11.default.createCipheriv("aes-256-gcm", key, iv);
     const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
     const tag = cipher.getAuthTag();
     return `v1:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
@@ -281406,7 +281432,7 @@ var SecretCrypto = class {
     const iv = Buffer.from(parts[1], "hex");
     const tag = Buffer.from(parts[2], "hex");
     const ciphertext = Buffer.from(parts[3], "hex");
-    const decipher = import_node_crypto10.default.createDecipheriv("aes-256-gcm", key, iv);
+    const decipher = import_node_crypto11.default.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     return decrypted.toString("utf8");
@@ -282292,7 +282318,7 @@ var ImageHostingService = class {
       );
     }
     const targetUrl = await this.assertSafeUploadUrl(this.state.uploadUrl);
-    const sha2562 = import_node_crypto11.default.createHash("sha256").update(rawBuf).digest("hex");
+    const sha2562 = import_node_crypto12.default.createHash("sha256").update(rawBuf).digest("hex");
     const dedupKey = `${this.state.provider}::${targetUrl}::${sha2562}`;
     if (!options?.forceReupload) {
       const cached = this.uploadCache.get(dedupKey);
@@ -282571,7 +282597,7 @@ var ImageHostingService = class {
 };
 
 // server/sessionTransfer.ts
-var import_node_crypto12 = __toESM(require("node:crypto"), 1);
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 var import_node_fs16 = __toESM(require("node:fs"), 1);
 var import_node_path13 = __toESM(require("node:path"), 1);
 var SESSION_TRANSFER_FORMAT = "CUYARA_CORE_WA_SESSION_TRANSFER_V1";
@@ -282701,10 +282727,10 @@ function exportEncryptedWhatsAppSession(params) {
     credsJson: credsRaw,
     keyFiles
   };
-  const salt = import_node_crypto12.default.randomBytes(16);
-  const iv = import_node_crypto12.default.randomBytes(12);
-  const key = import_node_crypto12.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-  const cipher = import_node_crypto12.default.createCipheriv("aes-256-gcm", key, iv);
+  const salt = import_node_crypto13.default.randomBytes(16);
+  const iv = import_node_crypto13.default.randomBytes(12);
+  const key = import_node_crypto13.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = import_node_crypto13.default.createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(SESSION_TRANSFER_AAD, "utf8"));
   const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -282786,8 +282812,8 @@ function verifyEncryptedWhatsAppSession(params) {
   }
   let decryptedUtf8 = "";
   try {
-    const key = import_node_crypto12.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
-    const decipher = import_node_crypto12.default.createDecipheriv("aes-256-gcm", key, iv);
+    const key = import_node_crypto13.default.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+    const decipher = import_node_crypto13.default.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAAD(Buffer.from(typeof raw.aad === "string" && raw.aad ? raw.aad : SESSION_TRANSFER_AAD, "utf8"));
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
@@ -282877,7 +282903,7 @@ function importEncryptedWhatsAppSession(params) {
       namespace: "transferred",
       registered: true,
       meIdMasked,
-      credsSha256: import_node_crypto12.default.createHash("sha256").update(credsJson, "utf8").digest("hex"),
+      credsSha256: import_node_crypto13.default.createHash("sha256").update(credsJson, "utf8").digest("hex"),
       keysFilesCount: incomingKeyFiles.length,
       savedAtMs: now,
       backupUpdatedAtMs: now,
@@ -282914,7 +282940,7 @@ function importEncryptedWhatsAppSession(params) {
 }
 
 // server/multiBotManager.ts
-var import_node_crypto28 = __toESM(require("node:crypto"), 1);
+var import_node_crypto29 = __toESM(require("node:crypto"), 1);
 var import_node_fs45 = __toESM(require("node:fs"), 1);
 var import_node_path41 = __toESM(require("node:path"), 1);
 
@@ -282928,7 +282954,7 @@ var import_node_os2 = __toESM(require("node:os"), 1);
 var import_node_path15 = __toESM(require("node:path"), 1);
 
 // server/geminiClient.ts
-var import_node_crypto13 = __toESM(require("node:crypto"), 1);
+var import_node_crypto14 = __toESM(require("node:crypto"), 1);
 
 // node_modules/@google/genai/dist/node/index.mjs
 var import_p_retry = __toESM(require_p_retry(), 1);
@@ -310422,7 +310448,7 @@ function registerGlobalGeminiConfigResolver(resolver) {
   globalConfigResolver = resolver;
 }
 function hashApiKeyFingerprint(apiKey) {
-  return import_node_crypto13.default.createHash("sha256").update(apiKey, "utf8").digest("hex").slice(0, 24);
+  return import_node_crypto14.default.createHash("sha256").update(apiKey, "utf8").digest("hex").slice(0, 24);
 }
 function clearGeminiClientCache() {
   clientCache.clear();
@@ -312632,16 +312658,16 @@ ${input.sanitizedContext}` : input.promptText;
 };
 
 // server/pluginTrust.ts
-var import_node_crypto14 = __toESM(require("node:crypto"), 1);
+var import_node_crypto15 = __toESM(require("node:crypto"), 1);
 var import_node_fs20 = __toESM(require("node:fs"), 1);
 var import_node_path17 = __toESM(require("node:path"), 1);
 var CUYARA_CORE_VERSION = "1.0.0";
 var OFFICIAL_BUNDLED_PLUGIN_HASHES = Object.freeze({
-  "example-greeter": "52b7e518343945e896f8dc7e0b00ff7d5f07f34484ee5b67859ac357899c63d7"
+  "example-greeter": "a0078406c6e2b56faa36a6a994d3b8500def4897a433bdf6eb8b083002609a48"
 });
 function computeCanonicalPluginDigest(files) {
   const sorted = [...files].sort(([a2], [b]) => a2 < b ? -1 : a2 > b ? 1 : 0);
-  const h3 = import_node_crypto14.default.createHash("sha256");
+  const h3 = import_node_crypto15.default.createHash("sha256");
   for (const [relPath, content] of sorted) {
     h3.update(`${relPath}\0${content}\0`);
   }
@@ -312815,7 +312841,7 @@ var PluginTrustStore = class {
       } catch {
       }
     }
-    const key = import_node_crypto14.default.randomBytes(32);
+    const key = import_node_crypto15.default.randomBytes(32);
     const tmp = `${this.keyPath}.tmp`;
     import_node_fs20.default.writeFileSync(tmp, key.toString("base64"), { encoding: "utf8", mode: 384 });
     import_node_fs20.default.renameSync(tmp, this.keyPath);
@@ -312826,7 +312852,7 @@ var PluginTrustStore = class {
     return key;
   }
   sign(pluginId, digest) {
-    return import_node_crypto14.default.createHmac("sha256", this.hmacKey).update(`${pluginId}:${digest}`).digest("hex");
+    return import_node_crypto15.default.createHmac("sha256", this.hmacKey).update(`${pluginId}:${digest}`).digest("hex");
   }
   verifyRecord(rec, pluginId, digest) {
     if (!rec || rec.pluginId !== pluginId || rec.digest !== digest || typeof rec.hmac !== "string") {
@@ -312836,7 +312862,7 @@ var PluginTrustStore = class {
     const a2 = Buffer.from(rec.hmac, "hex");
     const b = Buffer.from(expected, "hex");
     if (a2.length !== b.length || a2.length === 0) return false;
-    return import_node_crypto14.default.timingSafeEqual(a2, b);
+    return import_node_crypto15.default.timingSafeEqual(a2, b);
   }
   loadApprovals() {
     if (!import_node_fs20.default.existsSync(this.trustPath)) {
@@ -313132,7 +313158,7 @@ var PluginStoreManager = class {
 };
 
 // server/connectionNotifier.ts
-var import_node_crypto15 = __toESM(require("node:crypto"), 1);
+var import_node_crypto16 = __toESM(require("node:crypto"), 1);
 var import_node_fs21 = __toESM(require("node:fs"), 1);
 var import_node_path18 = __toESM(require("node:path"), 1);
 var RAW_COORDINATE_PAIR_REGEX = /-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/;
@@ -313339,7 +313365,7 @@ var ConnectionNotifier = class {
     }
     const created = {
       version: 1,
-      installationId: `cuyara_${import_node_crypto15.default.randomBytes(8).toString("hex")}`,
+      installationId: `cuyara_${import_node_crypto16.default.randomBytes(8).toString("hex")}`,
       createdAtMs: this.nowFn()
     };
     this.writeJsonAtomic(this.installationFilePath, created);
@@ -314663,7 +314689,7 @@ function findRegistryFeatureByCommand(cmd) {
 }
 
 // server/localSecurityManager.ts
-var import_node_crypto16 = __toESM(require("node:crypto"), 1);
+var import_node_crypto17 = __toESM(require("node:crypto"), 1);
 var import_node_fs22 = __toESM(require("node:fs"), 1);
 var import_node_net3 = __toESM(require("node:net"), 1);
 var import_node_os3 = __toESM(require("node:os"), 1);
@@ -314685,13 +314711,13 @@ function timingSafeHexEqual(a2, b) {
   const bufA = Buffer.from(a2, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
-  return import_node_crypto16.default.timingSafeEqual(bufA, bufB);
+  return import_node_crypto17.default.timingSafeEqual(bufA, bufB);
 }
 function hashScrypt(secret, saltHex) {
-  return import_node_crypto16.default.scryptSync(secret, saltHex, 64).toString("hex");
+  return import_node_crypto17.default.scryptSync(secret, saltHex, 64).toString("hex");
 }
 function sha256Hex(raw) {
-  return import_node_crypto16.default.createHash("sha256").update(raw, "utf8").digest("hex");
+  return import_node_crypto17.default.createHash("sha256").update(raw, "utf8").digest("hex");
 }
 function normalizeRecoveryCode(raw) {
   return String(raw ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -314702,7 +314728,7 @@ function formatRecoveryCode(rawAlphaNum) {
 }
 function generateHumanSafeChars(length) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = import_node_crypto16.default.randomBytes(length);
+  const bytes = import_node_crypto17.default.randomBytes(length);
   let out = "";
   for (let i4 = 0; i4 < length; i4 += 1) {
     out += alphabet[bytes[i4] % alphabet.length];
@@ -314846,7 +314872,7 @@ var LocalOwnerSecurityManager = class {
       } catch {
       }
     }
-    const generated = import_node_crypto16.default.randomBytes(32);
+    const generated = import_node_crypto17.default.randomBytes(32);
     if (this.cryptoBox.isAvailable()) {
       try {
         const encrypted = this.cryptoBox.encrypt(generated.toString("hex"));
@@ -314970,11 +314996,11 @@ var LocalOwnerSecurityManager = class {
     for (let i4 = 0; i4 < RECOVERY_CODE_COUNT; i4 += 1) {
       const raw = generateHumanSafeChars(8);
       const formatted = formatRecoveryCode(raw);
-      const salt = import_node_crypto16.default.randomBytes(16).toString("hex");
+      const salt = import_node_crypto17.default.randomBytes(16).toString("hex");
       const hash2 = hashScrypt(normalizeRecoveryCode(formatted), salt);
       plaintext.push(formatted);
       hashed.push({
-        id: `rc_${i4 + 1}_${import_node_crypto16.default.randomBytes(3).toString("hex")}`,
+        id: `rc_${i4 + 1}_${import_node_crypto17.default.randomBytes(3).toString("hex")}`,
         salt,
         hash: hash2,
         usedAtMs: null
@@ -314985,7 +315011,7 @@ var LocalOwnerSecurityManager = class {
   signClaims(claims) {
     const body = toBase64Url(JSON.stringify(claims));
     const sig = toBase64Url(
-      import_node_crypto16.default.createHmac("sha256", this.signingKey).update(body).digest()
+      import_node_crypto17.default.createHmac("sha256", this.signingKey).update(body).digest()
     );
     return `cyl1.${body}.${sig}`;
   }
@@ -314997,7 +315023,7 @@ var LocalOwnerSecurityManager = class {
     if (parts.length !== 3) return null;
     const [, body, sig] = parts;
     const expectedSig = toBase64Url(
-      import_node_crypto16.default.createHmac("sha256", this.signingKey).update(body).digest()
+      import_node_crypto17.default.createHmac("sha256", this.signingKey).update(body).digest()
     );
     if (!timingSafeHexEqual(sig, expectedSig)) return null;
     try {
@@ -315067,7 +315093,7 @@ var LocalOwnerSecurityManager = class {
     const exp = now + OWNER_SESSION_TTL_MS;
     const hid = this.resolveHostId();
     const claims = {
-      sid: import_node_crypto16.default.randomBytes(12).toString("hex"),
+      sid: import_node_crypto17.default.randomBytes(12).toString("hex"),
       scope: "owner_session",
       ...hid ? { hid } : {},
       iat: now,
@@ -315081,7 +315107,7 @@ var LocalOwnerSecurityManager = class {
     const exp = now + OWNER_REAUTH_TTL_MS;
     const hid = this.resolveHostId();
     const claims = {
-      sid: import_node_crypto16.default.randomBytes(12).toString("hex"),
+      sid: import_node_crypto17.default.randomBytes(12).toString("hex"),
       scope: "owner_reauth",
       ...hid ? { hid } : {},
       iat: now,
@@ -315161,7 +315187,7 @@ var LocalOwnerSecurityManager = class {
     }
     const pin = validateOwnerPinOrPassword(input.pin);
     const displayName = String(input.displayName ?? "").trim().slice(0, 48) || "Owner CUYARA";
-    const pinSalt = import_node_crypto16.default.randomBytes(16).toString("hex");
+    const pinSalt = import_node_crypto17.default.randomBytes(16).toString("hex");
     const pinHash = hashScrypt(pin, pinSalt);
     const now = Date.now();
     const { plaintext, hashed } = this.generateRecoverySet();
@@ -315237,7 +315263,7 @@ var LocalOwnerSecurityManager = class {
     }
     const newPin = validateOwnerPinOrPassword(input.newPin);
     const now = Date.now();
-    const pinSalt = import_node_crypto16.default.randomBytes(16).toString("hex");
+    const pinSalt = import_node_crypto17.default.randomBytes(16).toString("hex");
     const pinHash = hashScrypt(newPin, pinSalt);
     const displayName = typeof input.displayName === "string" && input.displayName.trim() ? input.displayName.trim().slice(0, 48) : this.state.displayName;
     this.saveState({
@@ -315295,7 +315321,7 @@ var LocalOwnerSecurityManager = class {
   issueWhatsAppRecoveryOtp() {
     const raw = generateHumanSafeChars(8);
     const formatted = formatRecoveryCode(raw);
-    const salt = import_node_crypto16.default.randomBytes(16).toString("hex");
+    const salt = import_node_crypto17.default.randomBytes(16).toString("hex");
     const hash2 = hashScrypt(normalizeRecoveryCode(formatted), salt);
     const expiresAtMs = Date.now() + WA_RECOVERY_OTP_TTL_MS;
     const otp = { salt, hash: hash2, expiresAtMs, used: false };
@@ -315400,7 +315426,7 @@ var LocalOwnerSecurityManager = class {
       this.recordRecoveryFailure();
       throw new Error("Kode pemulihan salah, sudah digunakan, atau kedaluwarsa.");
     }
-    const pinSalt = import_node_crypto16.default.randomBytes(16).toString("hex");
+    const pinSalt = import_node_crypto17.default.randomBytes(16).toString("hex");
     const pinHash = hashScrypt(newPin, pinSalt);
     this.saveState({
       ...this.state,
@@ -315514,10 +315540,10 @@ var LanDashboardTokenManager = class {
     this.cryptoBox.assertAvailable();
     const rawMin = Number(options?.ttlMinutes ?? DEFAULT_LAN_TOKEN_TTL_MIN);
     const ttlMinutes = Number.isFinite(rawMin) ? Math.max(MIN_LAN_TOKEN_TTL_MIN, Math.min(MAX_LAN_TOKEN_TTL_MIN, Math.floor(rawMin))) : DEFAULT_LAN_TOKEN_TTL_MIN;
-    const rawToken = `cyd_${import_node_crypto16.default.randomBytes(24).toString("base64url")}`;
+    const rawToken = `cyd_${import_node_crypto17.default.randomBytes(24).toString("base64url")}`;
     const now = Date.now();
     const rec = {
-      id: `dt_${import_node_crypto16.default.randomBytes(6).toString("hex")}`,
+      id: `dt_${import_node_crypto17.default.randomBytes(6).toString("hex")}`,
       label: String(options?.label ?? "").trim().slice(0, 60) || "#DASBOR LAN",
       tokenHash: sha256Hex(rawToken),
       tokenPreview: `${rawToken.slice(0, 8)}\u2022\u2022\u2022\u2022${rawToken.slice(-4)}`,
@@ -315591,7 +315617,7 @@ var LanDashboardTokenManager = class {
     const ttlMin = Number.isFinite(rawMin) ? Math.max(2, Math.min(60, Math.floor(rawMin))) : DEFAULT_PAIRING_TTL_MIN;
     const now = Date.now();
     const challenge = {
-      pairingId: `pair_${import_node_crypto16.default.randomBytes(6).toString("hex")}`,
+      pairingId: `pair_${import_node_crypto17.default.randomBytes(6).toString("hex")}`,
       pairingCode: generateHumanSafeChars(6),
       deviceLabel: String(options?.deviceLabel ?? "").trim().slice(0, 60) || "Perangkat LAN Baru",
       scope: normalizeLanScope(options?.scope),
@@ -315698,7 +315724,7 @@ var LanDashboardTokenManager = class {
   }
   recordAudit(entry) {
     const item = {
-      id: `naud_${import_node_crypto16.default.randomBytes(5).toString("hex")}`,
+      id: `naud_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
       timestampMs: Date.now(),
       tokenId: entry.tokenId,
       tokenLabel: entry.tokenLabel,
@@ -315722,7 +315748,7 @@ var LanDashboardTokenManager = class {
 };
 
 // server/runtimeIntelligence.ts
-var import_node_crypto17 = __toESM(require("node:crypto"), 1);
+var import_node_crypto18 = __toESM(require("node:crypto"), 1);
 var import_node_fs23 = __toESM(require("node:fs"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var import_node_path20 = __toESM(require("node:path"), 1);
@@ -316300,7 +316326,7 @@ var RuntimeIntelligenceService = class {
     }
     this.state.lastFailureCause = cause;
     const record = {
-      id: `inc_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
+      id: `inc_${import_node_crypto18.default.randomBytes(5).toString("hex")}`,
       timestampMs: now,
       ...botId ? { botId } : {},
       subsystem: input.subsystem,
@@ -316354,7 +316380,7 @@ var RuntimeIntelligenceService = class {
       }
     }
     const record = {
-      id: `ovr_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
+      id: `ovr_${import_node_crypto18.default.randomBytes(5).toString("hex")}`,
       timestampMs: Date.now(),
       ...cleanBotId ? { botId: cleanBotId } : {},
       subsystem: cleanBotId ? "WHATSAPP" : "RUNTIME",
@@ -316430,7 +316456,7 @@ var RuntimeIntelligenceService = class {
     const activeCooldownUntil = accState ? accState.cooldownUntilMs : this.state.cooldownUntilMs;
     if (activeLocked && !options?.forceOverride) {
       const incident2 = {
-        id: `rec_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
+        id: `rec_${import_node_crypto18.default.randomBytes(5).toString("hex")}`,
         timestampMs: now,
         ...targetBotId ? { botId: targetBotId } : {},
         subsystem: targetBotId ? "WHATSAPP" : "RUNTIME",
@@ -316468,7 +316494,7 @@ var RuntimeIntelligenceService = class {
       const waitSec = Math.max(1, Math.ceil((activeCooldownUntil - now) / 1e3));
       const detail2 = `Cooldown recovery aktif (${waitSec}d tersisa) untuk mencegah restart beruntun.`;
       const incident2 = {
-        id: `rec_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
+        id: `rec_${import_node_crypto18.default.randomBytes(5).toString("hex")}`,
         timestampMs: now,
         ...targetBotId ? { botId: targetBotId } : {},
         subsystem: targetBotId ? "WHATSAPP" : "RUNTIME",
@@ -316582,7 +316608,7 @@ var RuntimeIntelligenceService = class {
     this.state.lastRecoveryAction = resolvedAction;
     this.state.lastRecoveryAtMs = now;
     const incident = {
-      id: `rec_${import_node_crypto17.default.randomBytes(5).toString("hex")}`,
+      id: `rec_${import_node_crypto18.default.randomBytes(5).toString("hex")}`,
       timestampMs: now,
       ...targetBotId ? { botId: targetBotId } : {},
       subsystem,
@@ -317241,7 +317267,7 @@ var CoreTelemetryBus = class {
 };
 
 // server/userAuthManager.ts
-var import_node_crypto18 = __toESM(require("node:crypto"), 1);
+var import_node_crypto19 = __toESM(require("node:crypto"), 1);
 var import_node_fs25 = __toESM(require("node:fs"), 1);
 var import_node_path22 = __toESM(require("node:path"), 1);
 var USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$/;
@@ -317256,7 +317282,7 @@ function fromBase64Url2(input) {
   return Buffer.from(`${normalized}${pad}`, "base64");
 }
 function hashPasswordScrypt(password, saltHex) {
-  return import_node_crypto18.default.scryptSync(password, saltHex, 64).toString("hex");
+  return import_node_crypto19.default.scryptSync(password, saltHex, 64).toString("hex");
 }
 function normalizeUsername(raw) {
   return String(raw ?? "").trim().toLowerCase();
@@ -317294,7 +317320,7 @@ var UserAuthManager = class {
   resolveSigningSecret() {
     const envSecret = String(process.env.CUYARA_SESSION_SECRET ?? "").trim();
     if (envSecret.length >= 16) {
-      return import_node_crypto18.default.createHash("sha256").update(envSecret, "utf8").digest();
+      return import_node_crypto19.default.createHash("sha256").update(envSecret, "utf8").digest();
     }
     if (import_node_fs25.default.existsSync(this.secretKeyPath)) {
       try {
@@ -317305,7 +317331,7 @@ var UserAuthManager = class {
       } catch {
       }
     }
-    const generated = import_node_crypto18.default.randomBytes(32);
+    const generated = import_node_crypto19.default.randomBytes(32);
     try {
       import_node_fs25.default.writeFileSync(this.secretKeyPath, generated.toString("hex"), { encoding: "utf8", mode: 384 });
     } catch {
@@ -317474,11 +317500,11 @@ var UserAuthManager = class {
       throw new Error(`Username "${username}" sudah digunakan.`);
     }
     const pw = validatePasswordStrength(input.password);
-    const salt = import_node_crypto18.default.randomBytes(16).toString("hex");
+    const salt = import_node_crypto19.default.randomBytes(16).toString("hex");
     const hash2 = hashPasswordScrypt(pw, salt);
     const now = Date.now();
     const record = {
-      id: input.id || (input.role === "ADMIN" && !this.users.some((u2) => u2.id === "admin") ? "admin" : `usr_${import_node_crypto18.default.randomBytes(6).toString("hex")}`),
+      id: input.id || (input.role === "ADMIN" && !this.users.some((u2) => u2.id === "admin") ? "admin" : `usr_${import_node_crypto19.default.randomBytes(6).toString("hex")}`),
       username,
       displayName: String(input.displayName ?? username).trim().slice(0, 64) || username,
       role: input.role,
@@ -317560,7 +317586,7 @@ var UserAuthManager = class {
     }
     if (typeof patch.newPassword === "string" && patch.newPassword.length > 0) {
       const validPw = validatePasswordStrength(patch.newPassword);
-      const salt = import_node_crypto18.default.randomBytes(16).toString("hex");
+      const salt = import_node_crypto19.default.randomBytes(16).toString("hex");
       rec.passwordSalt = salt;
       rec.passwordHash = hashPasswordScrypt(validPw, salt);
       rec.passwordChangedAtMs = Date.now();
@@ -317580,7 +317606,7 @@ var UserAuthManager = class {
     if (envAdminPass.length >= 8 && username === envAdminUser) {
       const expectedBuf = Buffer.from(envAdminPass, "utf8");
       const providedBuf = Buffer.from(password, "utf8");
-      if (expectedBuf.length === providedBuf.length && import_node_crypto18.default.timingSafeEqual(expectedBuf, providedBuf)) {
+      if (expectedBuf.length === providedBuf.length && import_node_crypto19.default.timingSafeEqual(expectedBuf, providedBuf)) {
         let adminRec = this.users.find((u2) => u2.id === "admin" || u2.username === envAdminUser);
         if (!adminRec) {
           adminRec = this.createUserInternal({
@@ -317601,7 +317627,7 @@ var UserAuthManager = class {
     const expectedHex = rec ? rec.passwordHash : candidateHash;
     const a2 = Buffer.from(candidateHash, "hex");
     const b = Buffer.from(expectedHex, "hex");
-    const passwordMatches = Boolean(rec) && a2.length === b.length && import_node_crypto18.default.timingSafeEqual(a2, b);
+    const passwordMatches = Boolean(rec) && a2.length === b.length && import_node_crypto19.default.timingSafeEqual(a2, b);
     if (!passwordMatches) {
       throw new Error("Username atau kata sandi salah.");
     }
@@ -317630,7 +317656,7 @@ var UserAuthManager = class {
       );
     }
     const validPw = validatePasswordStrength(newPasswordRaw);
-    const salt = import_node_crypto18.default.randomBytes(16).toString("hex");
+    const salt = import_node_crypto19.default.randomBytes(16).toString("hex");
     rec.passwordSalt = salt;
     rec.passwordHash = hashPasswordScrypt(validPw, salt);
     rec.passwordChangedAtMs = Date.now();
@@ -317644,7 +317670,7 @@ var UserAuthManager = class {
   signPayload(prefix, payloadObj) {
     const body = toBase64Url2(JSON.stringify(payloadObj));
     const sig = toBase64Url2(
-      import_node_crypto18.default.createHmac("sha256", this.signingSecret).update(`${prefix}.${body}`).digest()
+      import_node_crypto19.default.createHmac("sha256", this.signingSecret).update(`${prefix}.${body}`).digest()
     );
     return `${prefix}.${body}.${sig}`;
   }
@@ -317653,11 +317679,11 @@ var UserAuthManager = class {
     if (parts.length !== 3 || parts[0] !== expectedPrefix) return null;
     const [, body, sig] = parts;
     const expectedSig = toBase64Url2(
-      import_node_crypto18.default.createHmac("sha256", this.signingSecret).update(`${expectedPrefix}.${body}`).digest()
+      import_node_crypto19.default.createHmac("sha256", this.signingSecret).update(`${expectedPrefix}.${body}`).digest()
     );
     const a2 = Buffer.from(sig, "utf8");
     const b = Buffer.from(expectedSig, "utf8");
-    if (a2.length !== b.length || !import_node_crypto18.default.timingSafeEqual(a2, b)) {
+    if (a2.length !== b.length || !import_node_crypto19.default.timingSafeEqual(a2, b)) {
       return null;
     }
     try {
@@ -317670,7 +317696,7 @@ var UserAuthManager = class {
     const now = Date.now();
     const hid = this.resolveHostId();
     const claims = {
-      sid: import_node_crypto18.default.randomBytes(12).toString("hex"),
+      sid: import_node_crypto19.default.randomBytes(12).toString("hex"),
       uid: user.id,
       username: user.username,
       role: user.role,
@@ -317743,7 +317769,7 @@ var import_node_fs44 = __toESM(require("node:fs"), 1);
 var import_node_path40 = __toESM(require("node:path"), 1);
 
 // server/authManager.ts
-var import_node_crypto19 = __toESM(require("node:crypto"), 1);
+var import_node_crypto20 = __toESM(require("node:crypto"), 1);
 var import_node_fs26 = __toESM(require("node:fs"), 1);
 var import_node_path23 = __toESM(require("node:path"), 1);
 function fixBaileysKeyFileName(file) {
@@ -317756,7 +317782,7 @@ function maskMeId3(rawMeId) {
   return maskPhoneNumber(digits, true);
 }
 function sha256Hex2(raw) {
-  return import_node_crypto19.default.createHash("sha256").update(raw, "utf8").digest("hex");
+  return import_node_crypto20.default.createHash("sha256").update(raw, "utf8").digest("hex");
 }
 var AuthSessionManager = class {
   constructor(storageRootDir, namespace = "default") {
@@ -318319,7 +318345,7 @@ var AuthSessionManager = class {
 };
 
 // server/automationEngine.ts
-var import_node_crypto20 = __toESM(require("node:crypto"), 1);
+var import_node_crypto21 = __toESM(require("node:crypto"), 1);
 var import_node_fs27 = __toESM(require("node:fs"), 1);
 var import_node_path24 = __toESM(require("node:path"), 1);
 var MAX_LOOP_DEPTH = 3;
@@ -318768,7 +318794,7 @@ var AutomationEngine = class {
     if (!pathRes.matched || pathRes.selectedActions.length === 0) {
       return false;
     }
-    const correlationId = `wf-${import_node_crypto20.default.randomBytes(4).toString("hex")}`;
+    const correlationId = `wf-${import_node_crypto21.default.randomBytes(4).toString("hex")}`;
     const maxAttempts = clampInt2(wf.maxRetries, 0, 0, 3) + 1;
     const retryDelayMs = clampInt2(wf.retryDelayMs, 500, 100, 5e3);
     const timeoutMs = clampInt2(wf.timeoutMs, 12e3, 500, 6e4);
@@ -319664,12 +319690,12 @@ var ForwardingRouter = class {
 };
 
 // server/groupAutomationSuite.ts
-var import_node_crypto22 = __toESM(require("node:crypto"), 1);
+var import_node_crypto23 = __toESM(require("node:crypto"), 1);
 var import_node_fs31 = __toESM(require("node:fs"), 1);
 var import_node_path28 = __toESM(require("node:path"), 1);
 
 // server/groupIntelligenceEngine.ts
-var import_node_crypto21 = __toESM(require("node:crypto"), 1);
+var import_node_crypto22 = __toESM(require("node:crypto"), 1);
 var import_node_fs30 = __toESM(require("node:fs"), 1);
 var import_node_path27 = __toESM(require("node:path"), 1);
 var MAX_CONFIG_AUDIT = 350;
@@ -319918,7 +319944,7 @@ var GroupIntelligenceEngine = class {
     const cleanBefore = redactAuditValue(entry.before ?? {});
     const cleanAfter = redactAuditValue(entry.after ?? {});
     const rec = {
-      id: `aud_${Date.now().toString(36)}_${import_node_crypto21.default.randomBytes(2).toString("hex")}`,
+      id: `aud_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
       botId: this.botId,
       source: entry.source,
       actor: sanitizeLogText(entry.actor || "System").slice(0, 80),
@@ -319952,7 +319978,7 @@ var GroupIntelligenceEngine = class {
   }
   captureConfigSnapshot(params) {
     const snap = {
-      id: `ver_${Date.now().toString(36)}_${import_node_crypto21.default.randomBytes(2).toString("hex")}`,
+      id: `ver_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
       createdAtMs: Date.now(),
       source: params.source,
       actor: sanitizeLogText(params.actor || "Admin").slice(0, 80),
@@ -320168,7 +320194,7 @@ var GroupIntelligenceEngine = class {
         throw new Error(`Kondisi "${String(c2.type)}" tidak didukung oleh builder deklaratif.`);
       }
       return {
-        id: c2.id || `cnd_${idx + 1}_${import_node_crypto21.default.randomBytes(2).toString("hex")}`,
+        id: c2.id || `cnd_${idx + 1}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
         type: c2.type,
         value: assertSafeWorkflowText(c2.value ?? "", `nilai kondisi #${idx + 1}`, 200)
       };
@@ -320185,7 +320211,7 @@ var GroupIntelligenceEngine = class {
       const featureId = a2.registryFeatureId && findRegistryFeatureById(a2.registryFeatureId) ? a2.registryFeatureId : mappedFeature;
       const msgTpl = a2.messageTemplate !== void 0 ? assertSafeWorkflowText(a2.messageTemplate, `template aksi #${idx + 1}`, 1e3) : void 0;
       return {
-        id: a2.id || `act_${idx + 1}_${import_node_crypto21.default.randomBytes(2).toString("hex")}`,
+        id: a2.id || `act_${idx + 1}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
         type: a2.type,
         registryFeatureId: featureId,
         messageTemplate: msgTpl,
@@ -320210,7 +320236,7 @@ var GroupIntelligenceEngine = class {
     const cooldownSec = Math.max(5, Math.min(86400, Math.floor(Number(input.cooldownSec ?? existing?.cooldownSec ?? 30) || 30)));
     const scheduleIntervalMinutes = input.trigger === "SCHEDULE_TICK" ? Math.max(5, Math.min(10080, Math.floor(Number(input.scheduleIntervalMinutes ?? existing?.scheduleIntervalMinutes ?? 60) || 60))) : void 0;
     const wf = {
-      id: existing?.id ?? `wf_${import_node_crypto21.default.randomBytes(4).toString("hex")}`,
+      id: existing?.id ?? `wf_${import_node_crypto22.default.randomBytes(4).toString("hex")}`,
       name,
       description,
       botId: this.botId,
@@ -320425,7 +320451,7 @@ var GroupIntelligenceEngine = class {
   }
   recordWorkflowExecution(rec) {
     const item = {
-      id: `wfe_${Date.now().toString(36)}_${import_node_crypto21.default.randomBytes(2).toString("hex")}`,
+      id: `wfe_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
       ...rec
     };
     this.executions = [item, ...this.executions].slice(0, MAX_WORKFLOW_EXECUTIONS);
@@ -321493,7 +321519,7 @@ var GroupAutomationManager = class {
   }
   recordModerationAudit(entry) {
     const rec = {
-      id: `ma_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
+      id: `ma_${Date.now().toString(36)}_${import_node_crypto23.default.randomBytes(2).toString("hex")}`,
       timestampMs: Date.now(),
       ...entry
     };
@@ -321937,7 +321963,7 @@ var GroupAutomationManager = class {
     if (!replyText) throw new Error("Teks balasan AutoReply wajib diisi.");
     const existing = input.id ? this.autoReplyRules.find((r3) => r3.id === input.id) : void 0;
     const rule = {
-      id: existing?.id ?? `gar_${import_node_crypto22.default.randomBytes(4).toString("hex")}`,
+      id: existing?.id ?? `gar_${import_node_crypto23.default.randomBytes(4).toString("hex")}`,
       groupJid: boundaryGroup,
       name,
       keywords,
@@ -322008,7 +322034,7 @@ var GroupAutomationManager = class {
     if (!emoji) throw new Error("Emoji reaksi wajib diisi.");
     const existing = input.id ? this.autoReactRules.find((r3) => r3.id === input.id) : void 0;
     const rule = {
-      id: existing?.id ?? `grc_${import_node_crypto22.default.randomBytes(4).toString("hex")}`,
+      id: existing?.id ?? `grc_${import_node_crypto23.default.randomBytes(4).toString("hex")}`,
       groupJid: boundaryGroup,
       keywords,
       emoji,
@@ -322059,7 +322085,7 @@ var GroupAutomationManager = class {
   // ─── BATCH 2 & 4: ANTIDELETE LOGS, STATS, ACTIVITY & LOCAL CHATBACKUP ───────
   recordAntiDeleteEvent(entry) {
     const rec = {
-      id: `ad_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
+      id: `ad_${Date.now().toString(36)}_${import_node_crypto23.default.randomBytes(2).toString("hex")}`,
       capturedAtMs: Date.now(),
       ...entry
     };
@@ -322120,7 +322146,7 @@ var GroupAutomationManager = class {
     const cfg = this.resolveEffectiveConfig(boundary);
     const maxPerGroup = cfg.chatBackupMaxMessagesPerGroup;
     const bufEntry = {
-      id: `cb_${now.toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
+      id: `cb_${now.toString(36)}_${import_node_crypto23.default.randomBytes(2).toString("hex")}`,
       groupJid: boundary,
       senderJid: pKey,
       senderName: params.senderName || "Anggota",
@@ -322155,7 +322181,7 @@ var GroupAutomationManager = class {
   recordActivityEvent(event) {
     const boundary = toBaileysGroupJid(event.groupJid) || event.groupJid;
     const item = {
-      id: `act_${Date.now().toString(36)}_${import_node_crypto22.default.randomBytes(2).toString("hex")}`,
+      id: `act_${Date.now().toString(36)}_${import_node_crypto23.default.randomBytes(2).toString("hex")}`,
       timestampMs: Date.now(),
       ...event,
       groupJid: boundary
@@ -322555,7 +322581,7 @@ async function safeResolveGroupMetadataDetailed(sock, groupJid) {
 }
 
 // server/opsToolkitManager.ts
-var import_node_crypto23 = __toESM(require("node:crypto"), 1);
+var import_node_crypto24 = __toESM(require("node:crypto"), 1);
 var import_node_fs32 = __toESM(require("node:fs"), 1);
 var import_node_path29 = __toESM(require("node:path"), 1);
 function sanitizeAndroidThermalStatus(raw) {
@@ -322606,7 +322632,7 @@ var DEFAULT_DEVICE_HEALTH_SETTINGS = {
   lastDisconnectSpikeAlertMs: null
 };
 function makeId2(prefix) {
-  return `${prefix}_${import_node_crypto23.default.randomBytes(5).toString("hex")}`;
+  return `${prefix}_${import_node_crypto24.default.randomBytes(5).toString("hex")}`;
 }
 function clampInt4(value, min, max2, fallback) {
   const n2 = Math.floor(Number(value));
@@ -324334,6 +324360,59 @@ var import_node_path32 = __toESM(require("node:path"), 1);
 var import_node_url2 = require("node:url");
 var import_node_util5 = require("node:util");
 var import_node_vm = __toESM(require("node:vm"), 1);
+
+// server/pluginManifest.ts
+var PLUGIN_ID = /^[a-z0-9][a-z0-9-_]*$/;
+var VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+function validatePluginManifestV1(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return ["Manifest harus berupa object JSON."];
+  }
+  const manifest = value;
+  const errors = [];
+  const requiredText = (key) => {
+    if (typeof manifest[key] !== "string" || !manifest[key].trim()) {
+      errors.push(`${key} wajib berupa string non-kosong.`);
+    }
+  };
+  if (manifest.manifestVersion !== 1) errors.push("manifestVersion harus bernilai 1.");
+  for (const key of ["id", "name", "description", "version", "waAgentApiVersion", "category", "entry"]) {
+    requiredText(key);
+  }
+  if (typeof manifest.id === "string" && !PLUGIN_ID.test(manifest.id)) {
+    errors.push("id harus memakai huruf kecil, angka, tanda hubung, atau garis bawah.");
+  }
+  for (const key of ["version", "waAgentApiVersion"]) {
+    if (typeof manifest[key] === "string" && !VERSION.test(manifest[key])) {
+      errors.push(`${key} harus memakai format versi major.minor.patch.`);
+    }
+  }
+  if (!Array.isArray(manifest.dependencies) || manifest.dependencies.some((id) => typeof id !== "string" || !PLUGIN_ID.test(id))) {
+    errors.push("dependencies harus berupa array ID plugin yang valid.");
+  } else if (new Set(manifest.dependencies).size !== manifest.dependencies.length) {
+    errors.push("dependencies tidak boleh berisi ID duplikat.");
+  }
+  if (!Array.isArray(manifest.permissions) || manifest.permissions.some((permission) => typeof permission !== "string" || !permission.trim())) {
+    errors.push("permissions harus berupa array string non-kosong.");
+  } else if (new Set(manifest.permissions).size !== manifest.permissions.length) {
+    errors.push("permissions tidak boleh berisi nilai duplikat.");
+  }
+  if (!["enabled", "disabled"].includes(String(manifest.activation))) {
+    errors.push("activation harus bernilai enabled atau disabled.");
+  }
+  const provenance = manifest.provenance;
+  if (!provenance || typeof provenance !== "object" || Array.isArray(provenance)) {
+    errors.push("provenance wajib berupa object.");
+  } else {
+    for (const key of ["source", "publisher", "sourceVersion"]) {
+      const item = provenance[key];
+      if (typeof item !== "string" || !item.trim()) errors.push(`provenance.${key} wajib berupa string non-kosong.`);
+    }
+  }
+  return errors;
+}
+
+// server/openPluginHost.ts
 var execFileAsync2 = (0, import_node_util5.promisify)(import_node_child_process2.execFile);
 var PROTECTED_CORE_COMMANDS = /* @__PURE__ */ new Set([
   "menu",
@@ -325252,6 +325331,13 @@ var OpenPluginHost = class {
       );
       return null;
     }
+    const validationErrors = manifest.manifestVersion === 1 ? validatePluginManifestV1(manifest) : [];
+    if (manifest.manifestVersion === 1 && typeof manifest.waAgentApiVersion === "string") {
+      const hostMajor = Number(CUYARA_CORE_VERSION.split(".")[0]);
+      const apiMajor = Number(manifest.waAgentApiVersion.split(".")[0]);
+      if (hostMajor !== apiMajor) validationErrors.push(`WA-AGENT API major ${apiMajor} tidak cocok dengan ${hostMajor}.`);
+    }
+    const manifestValidationError = validationErrors.length ? validationErrors.join(" ") : void 0;
     const minVer = String(manifest.minCuyaraVersion || "1.0.0");
     const compatible = compareSemver2(CUYARA_CORE_VERSION, minVer) >= 0;
     const dependencies = Array.isArray(manifest.dependencies) ? manifest.dependencies.map((d2) => String(d2).trim().toLowerCase()).filter(Boolean) : [];
@@ -325267,7 +325353,7 @@ var OpenPluginHost = class {
     const readmePath = import_node_path32.default.join(pluginDir, "README.md");
     const readme = import_node_fs35.default.existsSync(readmePath) ? import_node_fs35.default.readFileSync(readmePath, "utf8") : void 0;
     const ov = this.overrides[id] ?? {};
-    const enabled = ov.enabled !== void 0 ? ov.enabled : true;
+    const enabled = ov.enabled !== void 0 ? ov.enabled : manifest.activation !== "disabled";
     const rec = {
       id,
       name: String(manifest.name || id),
@@ -325286,8 +325372,8 @@ var OpenPluginHost = class {
       enabled,
       isBuiltIn: false,
       requiresRestart: Boolean(manifest.requiresRestart),
-      status: !compatible ? "INCOMPATIBLE" : enabled ? "ACTIVE" : ov.lastError ? "ERROR" : "DISABLED",
-      lastError: compatible ? ov.lastError ?? null : `Butuh CUYARA Core >= ${minVer}`,
+      status: manifestValidationError ? "ERROR" : !compatible ? "INCOMPATIBLE" : enabled ? "ACTIVE" : ov.lastError ? "ERROR" : "DISABLED",
+      lastError: manifestValidationError ?? (compatible ? ov.lastError ?? null : `Butuh CUYARA Core >= ${minVer}`),
       errorCount: ov.errorCount ?? 0,
       config: { ...fileConfig, ...ov.config ?? {} },
       configSchema: manifest.configSchema && typeof manifest.configSchema === "object" ? manifest.configSchema : void 0,
@@ -325307,6 +325393,7 @@ var OpenPluginHost = class {
       compatible,
       dependencies,
       enabled,
+      manifestValidationError,
       rec
     };
   }
@@ -325544,6 +325631,11 @@ var OpenPluginHost = class {
   }
   async activateExternalPlugin(item) {
     const { pluginDir, id, manifest, compatible, dependencies, enabled, rec } = item;
+    if (item.manifestValidationError) {
+      rec.enabled = false;
+      this.logger.push("ERROR", "PLUGIN", `Manifest plugin "${id}" ditolak: ${item.manifestValidationError}`);
+      return;
+    }
     if (!compatible) {
       this.logger.push("WARN", "PLUGIN", `Plugin "${id}" tidak kompatibel: ${rec.lastError}`);
       return;
@@ -326542,7 +326634,7 @@ ${String(manifest.description)}
 };
 
 // server/personalVaultManager.ts
-var import_node_crypto24 = __toESM(require("node:crypto"), 1);
+var import_node_crypto25 = __toESM(require("node:crypto"), 1);
 var import_node_fs36 = __toESM(require("node:fs"), 1);
 var import_node_path33 = __toESM(require("node:path"), 1);
 var import_pino3 = __toESM(require_pino2(), 1);
@@ -326550,7 +326642,7 @@ var MAX_VAULT_ITEMS = 2e3;
 var DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
 var MAX_SINGLE_MEDIA_BYTES = 64 * 1024 * 1024;
 function makeId3(prefix) {
-  return `${prefix}_${import_node_crypto24.default.randomBytes(5).toString("hex")}`;
+  return `${prefix}_${import_node_crypto25.default.randomBytes(5).toString("hex")}`;
 }
 function sanitizeFileSegment(raw, fallback = "file") {
   const clean = raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
@@ -326819,7 +326911,7 @@ var PersonalVaultManager = class {
     if (buffer.length > MAX_SINGLE_MEDIA_BYTES) {
       throw new Error("Ukuran media melebihi batas maksimum 64 MB per item Vault.");
     }
-    const sha2562 = import_node_crypto24.default.createHash("sha256").update(buffer).digest("hex");
+    const sha2562 = import_node_crypto25.default.createHash("sha256").update(buffer).digest("hex");
     const safeOrig = sanitizeFileSegment(originalFileName || "", "");
     const ext = safeOrig && import_node_path33.default.extname(safeOrig) ? import_node_path33.default.extname(safeOrig).slice(0, 12) : extensionFromMime(mimeType, itemType);
     const storedName = safeOrig ? `${itemId}_${safeOrig}` : `${itemId}${ext}`;
@@ -339885,12 +339977,12 @@ var StickerPlugin = class {
 };
 
 // server/studioArchive.ts
-var import_node_crypto26 = __toESM(require("node:crypto"), 1);
+var import_node_crypto27 = __toESM(require("node:crypto"), 1);
 var import_node_fs42 = __toESM(require("node:fs"), 1);
 var import_node_path39 = __toESM(require("node:path"), 1);
 
 // server/storyHandler.ts
-var import_node_crypto25 = __toESM(require("node:crypto"), 1);
+var import_node_crypto26 = __toESM(require("node:crypto"), 1);
 var import_node_fs41 = __toESM(require("node:fs"), 1);
 var import_node_path38 = __toESM(require("node:path"), 1);
 var import_pino7 = __toESM(require_pino2(), 1);
@@ -340043,7 +340135,7 @@ function decodeDeferredQueueValue(val, depth = 0) {
   return val;
 }
 function createStoryTraceId() {
-  return `st_${import_node_crypto25.default.randomBytes(4).toString("hex")}`;
+  return `st_${import_node_crypto26.default.randomBytes(4).toString("hex")}`;
 }
 function sanitizeSafeBotId(botId) {
   const clean = String(botId || "default").trim() || "default";
@@ -340058,7 +340150,7 @@ function normalizeStoryMessageId(msgId) {
 function hashStorySenderIdentity(raw) {
   const clean = String(raw ?? "").trim().toLowerCase();
   if (!clean) return "unknown";
-  return import_node_crypto25.default.createHash("sha256").update(clean).digest("hex").slice(0, 8);
+  return import_node_crypto26.default.createHash("sha256").update(clean).digest("hex").slice(0, 8);
 }
 function buildCanonicalStoryKey(botId, msgId) {
   const safeBot = (String(botId || "default").trim() || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -343986,7 +344078,7 @@ var StudioArchiveStore = class {
     if (!validation.ok) {
       return validation;
     }
-    const sha2562 = import_node_crypto26.default.createHash("sha256").update(buffer).digest("hex");
+    const sha2562 = import_node_crypto27.default.createHash("sha256").update(buffer).digest("hex");
     const blobFileName = `${sha2562}${validation.extension}`;
     import_node_fs42.default.mkdirSync(this.studioBlobsDir, { recursive: true });
     const absPath = resolveSafeSubpath(this.studioBlobsDir, blobFileName);
@@ -345344,7 +345436,7 @@ var StudioArchiveStore = class {
 };
 
 // server/nativePollMenu.ts
-var import_node_crypto27 = __toESM(require("node:crypto"), 1);
+var import_node_crypto28 = __toESM(require("node:crypto"), 1);
 var import_node_fs43 = __toESM(require("node:fs"), 1);
 var MAX_POLL_OPTIONS = 12;
 var MIN_POLL_OPTIONS = 2;
@@ -345370,7 +345462,7 @@ function maskChatSafe(jid) {
   return clean.includes("@") ? `${masked}@${clean.split("@")[1]}` : masked;
 }
 function computePollOptionSha256Hex(optionName) {
-  return import_node_crypto27.default.createHash("sha256").update(Buffer.from(optionName, "utf8")).digest("hex");
+  return import_node_crypto28.default.createHash("sha256").update(Buffer.from(optionName, "utf8")).digest("hex");
 }
 function buildNativePollPayloadFromCard(card) {
   const rawTitle = String(card.title ?? "").trim() || "CUYARA CORE";
@@ -345580,7 +345672,7 @@ var NativePollMenuController = class {
         reason
       };
     }
-    const messageSecret = import_node_crypto27.default.randomBytes(32);
+    const messageSecret = import_node_crypto28.default.randomBytes(32);
     try {
       const check = await validateNativePollCreationMessage(built, messageSecret);
       if (!check.valid) {
@@ -352093,7 +352185,15 @@ ${spikeAlert}`
     if (!this.commandHandler.markProcessedMessage(msg.key.id)) {
       return;
     }
-    this.messageMonitor.cacheMessage(msg);
+    const cacheResult = this.messageMonitor.cacheMessage(msg);
+    const incomingViewOnce = unwrapViewOnceMessage(msg.message);
+    if (shouldEmitRvoIngressDiagnostic(incomingViewOnce)) {
+      this.logger.push(
+        "INFO",
+        "VIEW_ONCE",
+        `[INCOMING MESSAGE] detection=${incomingViewOnce.viewOnceClassification} chatType=${isGroupTransportJid(remoteJid) ? "GROUP" : "PRIVATE"} chatHash=${hashRvoIdentifier(remoteJid)} senderHash=${hashRvoIdentifier(msg.key.participant || msg.participant || remoteJid)} messageHash=${hashRvoIdentifier(msg.key.id)} mediaType=${incomingViewOnce.kind ?? "UNKNOWN"} captionPresent=${String(Boolean(incomingViewOnce.caption))} payloadAvailability=${incomingViewOnce.mediaPayloadAvailability} receivedAtMs=${receivedAtMs} queueDelayMs=${queueDelayMs} lifecycle=${this.connectionState} stage=AFTER_DEDUP_CACHE_BEFORE_DISPATCH cache=${cacheResult.outcome}${cacheResult.reason ? `:${cacheResult.reason}` : ""} evicted=${cacheResult.evictedCount} evictionReason=${cacheResult.evictedCount ? "CAPACITY_600" : "NONE"}.`
+      );
+    }
     const summary = extractMessageSummary(msg.message);
     try {
       const archivedRec = this.studioArchive.archiveMessage(msg, summary);
@@ -354669,7 +354769,7 @@ var MultiBotManager = class {
       }
     } catch {
     }
-    const generated = `inst_${import_node_crypto28.default.randomBytes(16).toString("hex")}`;
+    const generated = `inst_${import_node_crypto29.default.randomBytes(16).toString("hex")}`;
     try {
       import_node_fs45.default.writeFileSync(uidPath, generated, { encoding: "utf8", mode: 384 });
     } catch {
@@ -355391,7 +355491,7 @@ var MultiBotManager = class {
     });
     const stagingRoot = import_node_path41.default.join(
       this.storageRootDir,
-      `.migration_staging_${Date.now()}_${import_node_crypto28.default.randomBytes(4).toString("hex")}`
+      `.migration_staging_${Date.now()}_${import_node_crypto29.default.randomBytes(4).toString("hex")}`
     );
     const stagedSessionDirs = /* @__PURE__ */ new Map();
     try {
@@ -355597,7 +355697,7 @@ var MultiBotManager = class {
 };
 
 // server/remoteControlManager.ts
-var import_node_crypto29 = __toESM(require("node:crypto"), 1);
+var import_node_crypto30 = __toESM(require("node:crypto"), 1);
 var import_node_fs46 = __toESM(require("node:fs"), 1);
 var import_node_net4 = __toESM(require("node:net"), 1);
 var import_node_path42 = __toESM(require("node:path"), 1);
@@ -355642,18 +355742,18 @@ function validateStrictRemoteHostId(rawHostId) {
   return { ok: true, hostId: normalized };
 }
 function sha256Hex3(raw) {
-  return import_node_crypto29.default.createHash("sha256").update(raw, "utf8").digest("hex");
+  return import_node_crypto30.default.createHash("sha256").update(raw, "utf8").digest("hex");
 }
 function timingSafeHexEqual2(a2, b) {
   if (!a2 || !b) return false;
   const bufA = Buffer.from(a2, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
-  return import_node_crypto29.default.timingSafeEqual(bufA, bufB);
+  return import_node_crypto30.default.timingSafeEqual(bufA, bufB);
 }
 function generateHumanSafeChars2(length) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = import_node_crypto29.default.randomBytes(length);
+  const bytes = import_node_crypto30.default.randomBytes(length);
   let out = "";
   for (let i4 = 0; i4 < length; i4 += 1) {
     out += alphabet[bytes[i4] % alphabet.length];
@@ -355665,7 +355765,7 @@ function computeJwkFingerprint(jwk) {
   return sha256Hex3(canonical).slice(0, 16);
 }
 function generateHostIdentityKeypair() {
-  const { publicKey, privateKey } = import_node_crypto29.default.generateKeyPairSync("ec", {
+  const { publicKey, privateKey } = import_node_crypto30.default.generateKeyPairSync("ec", {
     namedCurve: "P-256"
   });
   const publicKeyJwk = publicKey.export({ format: "jwk" });
@@ -355858,7 +355958,7 @@ var RemoteControlManager = class {
     return cfg.lastProvisionedAtMs ? "SECURE" : "PROVISIONING_REQUIRED";
   }
   buildDefaultState() {
-    const hostSuffix = import_node_crypto29.default.randomBytes(6).toString("hex");
+    const hostSuffix = import_node_crypto30.default.randomBytes(6).toString("hex");
     const kp = generateHostIdentityKeypair();
     return {
       version: 1,
@@ -355869,7 +355969,7 @@ var RemoteControlManager = class {
         publicOriginUrl: CANONICAL_REMOTE_PROXY_ORIGIN,
         hostId: `cuyara-${hostSuffix}`,
         hostLabel: "WA AGENT Host",
-        relaySecret: import_node_crypto29.default.randomBytes(24).toString("base64url"),
+        relaySecret: import_node_crypto30.default.randomBytes(24).toString("base64url"),
         hostPublicKeyJwk: kp.publicKeyJwk,
         hostPrivateKeyPem: kp.privateKeyPem,
         credentialFingerprint: kp.fingerprint,
@@ -356072,7 +356172,7 @@ var RemoteControlManager = class {
     const pem = this.state.config.hostPrivateKeyPem;
     if (!pem) return null;
     try {
-      const sig = import_node_crypto29.default.sign("sha256", Buffer.from(payload, "utf8"), {
+      const sig = import_node_crypto30.default.sign("sha256", Buffer.from(payload, "utf8"), {
         key: pem,
         dsaEncoding: "ieee-p1363"
       });
@@ -356103,7 +356203,7 @@ var RemoteControlManager = class {
     }
   }
   rotateHostCredentials() {
-    return this.rotateHostCredentialsWithProof(Date.now(), import_node_crypto29.default.randomBytes(12).toString("hex")).config;
+    return this.rotateHostCredentialsWithProof(Date.now(), import_node_crypto30.default.randomBytes(12).toString("hex")).config;
   }
   rotateHostCredentialsWithProof(timestamp, nonce) {
     this.cryptoBox.assertAvailable();
@@ -356113,7 +356213,7 @@ var RemoteControlManager = class {
     let oldSignature = null;
     if (prevPem) {
       try {
-        oldSignature = import_node_crypto29.default.sign(
+        oldSignature = import_node_crypto30.default.sign(
           "sha256",
           Buffer.from(`rotate-old:${hostId}:${kp.fingerprint}:${timestamp}:${nonce}`, "utf8"),
           { key: prevPem, dsaEncoding: "ieee-p1363" }
@@ -356122,7 +356222,7 @@ var RemoteControlManager = class {
         oldSignature = null;
       }
     }
-    const newSignature = import_node_crypto29.default.sign(
+    const newSignature = import_node_crypto30.default.sign(
       "sha256",
       Buffer.from(`rotate-new:${hostId}:${kp.fingerprint}:${timestamp}:${nonce}`, "utf8"),
       { key: kp.privateKeyPem, dsaEncoding: "ieee-p1363" }
@@ -356133,7 +356233,7 @@ var RemoteControlManager = class {
     this.state.config.hostPrivateKeyPem = kp.privateKeyPem;
     this.state.config.credentialFingerprint = kp.fingerprint;
     this.state.config.credentialVersion = prevVersion + 1;
-    this.state.config.relaySecret = import_node_crypto29.default.randomBytes(24).toString("base64url");
+    this.state.config.relaySecret = import_node_crypto30.default.randomBytes(24).toString("base64url");
     this.state.config.lastRotatedAtMs = now;
     this.state.config.updatedAtMs = now;
     this.activeSessionToken = null;
@@ -356259,7 +356359,7 @@ var RemoteControlManager = class {
     let nextCredVersion = cur.credentialVersion ?? 1;
     let nextRotatedAt = cur.lastRotatedAtMs ?? null;
     if (input.regenerateRelaySecret) {
-      nextSecret = import_node_crypto29.default.randomBytes(24).toString("base64url");
+      nextSecret = import_node_crypto30.default.randomBytes(24).toString("base64url");
       nextKp = generateHostIdentityKeypair();
       nextCredVersion += 1;
       nextRotatedAt = Date.now();
@@ -356400,7 +356500,7 @@ var RemoteControlManager = class {
       qrDataUrl = null;
     }
     const challenge = {
-      pairingId: `rpair_${import_node_crypto29.default.randomBytes(6).toString("hex")}`,
+      pairingId: `rpair_${import_node_crypto30.default.randomBytes(6).toString("hex")}`,
       pairingCode,
       qrDataUrl,
       claimUrl,
@@ -356494,8 +356594,8 @@ var RemoteControlManager = class {
     const rawHours = Number(input.ttlHours ?? DEFAULT_DEVICE_TTL_HOURS);
     const ttlHours = Number.isFinite(rawHours) ? Math.max(MIN_DEVICE_TTL_HOURS, Math.min(MAX_DEVICE_TTL_HOURS, Math.floor(rawHours))) : DEFAULT_DEVICE_TTL_HOURS;
     const uaHints = parseUserAgentHints(input.userAgent);
-    const deviceId = `rdev_${import_node_crypto29.default.randomBytes(6).toString("hex")}`;
-    const rawToken = `cyr_${import_node_crypto29.default.randomBytes(28).toString("base64url")}`;
+    const deviceId = `rdev_${import_node_crypto30.default.randomBytes(6).toString("hex")}`;
+    const rawToken = `cyr_${import_node_crypto30.default.randomBytes(28).toString("base64url")}`;
     const deviceName = String(input.deviceName ?? "").trim().slice(0, 60) || matched.deviceLabel;
     const deviceRec = {
       deviceId,
@@ -356574,7 +356674,7 @@ var RemoteControlManager = class {
     if (!target || target.revokedAtMs !== null || now >= target.expiresAtMs) {
       throw new Error("Sesi perangkat remote sudah tidak aktif atau dicabut.");
     }
-    const nextToken = `cyr_${import_node_crypto29.default.randomBytes(28).toString("base64url")}`;
+    const nextToken = `cyr_${import_node_crypto30.default.randomBytes(28).toString("base64url")}`;
     target.tokenHash = sha256Hex3(nextToken);
     target.tokenPreview = `${nextToken.slice(0, 8)}\u2022\u2022\u2022\u2022${nextToken.slice(-4)}`;
     target.tokenVersion += 1;
@@ -356741,7 +356841,7 @@ var RemoteControlManager = class {
   }
   recordAudit(entry) {
     const next = {
-      id: `ra_${Date.now().toString(36)}_${import_node_crypto29.default.randomBytes(3).toString("hex")}`,
+      id: `ra_${Date.now().toString(36)}_${import_node_crypto30.default.randomBytes(3).toString("hex")}`,
       timestampMs: Date.now(),
       deviceId: sanitizeLogText(entry.deviceId).slice(0, 48),
       deviceName: sanitizeLogText(entry.deviceName).slice(0, 60),
@@ -356787,7 +356887,7 @@ var RemoteControlManager = class {
 };
 
 // server/cookieSession.ts
-var import_node_crypto30 = __toESM(require("node:crypto"), 1);
+var import_node_crypto31 = __toESM(require("node:crypto"), 1);
 var import_node_fs47 = __toESM(require("node:fs"), 1);
 var DEFAULT_COOKIE_MAX_AGE_SEC = 7 * 24 * 3600;
 var SAFE_METHODS = /* @__PURE__ */ new Set(["GET", "HEAD", "OPTIONS"]);
@@ -356854,12 +356954,12 @@ function parseCookieHeaderMap(cookieHeader) {
 var CuyaraCookieSessionManager = class {
   constructor(storageRootDir) {
     const secret = this.resolveCookieSecret(storageRootDir);
-    this.aesKey = import_node_crypto30.default.createHash("sha256").update("cuyara-http-cookie-seal-v1:").update(secret).digest();
+    this.aesKey = import_node_crypto31.default.createHash("sha256").update("cuyara-http-cookie-seal-v1:").update(secret).digest();
   }
   resolveCookieSecret(storageRootDir) {
     const envSecret = String(process.env.CUYARA_SESSION_SECRET ?? "").trim();
     if (envSecret.length >= 16) {
-      return import_node_crypto30.default.createHash("sha256").update(envSecret, "utf8").digest();
+      return import_node_crypto31.default.createHash("sha256").update(envSecret, "utf8").digest();
     }
     const keyPath = resolveSafeSubpath(storageRootDir, ".cuyara_session.key");
     if (import_node_fs47.default.existsSync(keyPath)) {
@@ -356871,7 +356971,7 @@ var CuyaraCookieSessionManager = class {
       } catch {
       }
     }
-    const generated = import_node_crypto30.default.randomBytes(32);
+    const generated = import_node_crypto31.default.randomBytes(32);
     try {
       import_node_fs47.default.mkdirSync(storageRootDir, { recursive: true });
       import_node_fs47.default.writeFileSync(keyPath, generated.toString("hex"), { encoding: "utf8", mode: 384 });
@@ -356896,8 +356996,8 @@ var CuyaraCookieSessionManager = class {
       iat: now,
       exp: now + maxAgeSec * 1e3
     };
-    const iv = import_node_crypto30.default.randomBytes(12);
-    const cipher = import_node_crypto30.default.createCipheriv("aes-256-gcm", this.aesKey, iv);
+    const iv = import_node_crypto31.default.randomBytes(12);
+    const cipher = import_node_crypto31.default.createCipheriv("aes-256-gcm", this.aesKey, iv);
     cipher.setAAD(Buffer.from(`cuyara-cookie-v1:${cookieName}`, "utf8"));
     const encrypted = Buffer.concat([
       cipher.update(JSON.stringify(full), "utf8"),
@@ -356919,7 +357019,7 @@ var CuyaraCookieSessionManager = class {
       const encrypted = fromBase64Url3(parts[2]);
       const tag = fromBase64Url3(parts[3]);
       if (iv.length !== 12 || tag.length !== 16) return null;
-      const decipher = import_node_crypto30.default.createDecipheriv("aes-256-gcm", this.aesKey, iv);
+      const decipher = import_node_crypto31.default.createDecipheriv("aes-256-gcm", this.aesKey, iv);
       decipher.setAAD(Buffer.from(`cuyara-cookie-v1:${cookieName}`, "utf8"));
       decipher.setAuthTag(tag);
       const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
@@ -357167,7 +357267,7 @@ function timingSafeStringEqual(a2, b) {
   const bufA = Buffer.from(a2, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
-  return import_node_crypto31.default.timingSafeEqual(bufA, bufB);
+  return import_node_crypto32.default.timingSafeEqual(bufA, bufB);
 }
 function isMediaTicketPath(pathName) {
   return /^\/bot\/media\/[^/]+\/file$/.test(pathName) || /^\/bot\/media\/[^/]+\/thumb$/.test(pathName) || /^\/bot\/qr\/[^/]+\/file$/.test(pathName) || /^\/bot\/qr-media\/[^/]+$/.test(pathName) || /^\/bot\/pdf\/[^/]+\/file$/.test(pathName) || /^\/bot\/backups\/[^/]+\/download$/.test(pathName) || /^\/bot\/assets\/[^/]+\/local$/.test(pathName) || /^\/bot\/media\/sticker-audio\/[^/]+\/file$/.test(pathName) || /^\/bot\/vault\/items\/[^/]+\/file$/.test(pathName);
@@ -357292,7 +357392,7 @@ function createBotApiRouter(runtimeOrManager, options) {
   const router = import_express.default.Router();
   router.use((req, res, next) => {
     const rawId = typeof req.headers["x-cuyara-request-id"] === "string" ? req.headers["x-cuyara-request-id"].trim() : "";
-    const safeId = /^[A-Za-z0-9_-]{4,64}$/.test(rawId) ? rawId : `srv-${import_node_crypto31.default.randomBytes(4).toString("hex")}`;
+    const safeId = /^[A-Za-z0-9_-]{4,64}$/.test(rawId) ? rawId : `srv-${import_node_crypto32.default.randomBytes(4).toString("hex")}`;
     res.setHeader("x-cuyara-request-id", safeId);
     next();
   });
@@ -357400,7 +357500,7 @@ function createBotApiRouter(runtimeOrManager, options) {
   const authRateMap = /* @__PURE__ */ new Map();
   const checkAuthRateLimit = (req, res) => {
     const authReq = req;
-    const key = authReq.isRemoteClient ? `remote:${import_node_crypto31.default.createHash("sha256").update(
+    const key = authReq.isRemoteClient ? `remote:${import_node_crypto32.default.createHash("sha256").update(
       String(
         req.headers["x-cuyara-remote-client-ip"] ?? req.socket?.remoteAddress ?? req.ip ?? "remote"
       )
@@ -359995,7 +360095,7 @@ function createBotApiRouter(runtimeOrManager, options) {
     const rawWidth = parseOptionalInt(req.query.w);
     const width = rawWidth !== void 0 ? Math.min(640, Math.max(120, rawWidth)) : 320;
     const itemKind = String(item.kind || "").toUpperCase();
-    const cacheHash = import_node_crypto31.default.createHash("sha1").update(`${item.id}:${stat4.size}:${Math.floor(stat4.mtimeMs)}:${width}:${itemKind}`).digest("hex");
+    const cacheHash = import_node_crypto32.default.createHash("sha1").update(`${item.id}:${stat4.size}:${Math.floor(stat4.mtimeMs)}:${width}:${itemKind}`).digest("hex");
     const etag = `"thumb-${cacheHash}"`;
     if (req.headers["if-none-match"] === etag) {
       res.status(304).end();
@@ -360054,7 +360154,7 @@ function createBotApiRouter(runtimeOrManager, options) {
     const asDownload = req.query.download === "1";
     try {
       const stat4 = import_node_fs48.default.statSync(absPath);
-      const etag = `"media-${import_node_crypto31.default.createHash("sha1").update(`${item.id}:${stat4.size}:${Math.floor(stat4.mtimeMs)}:${asDownload ? "dl" : "in"}`).digest("hex")}"`;
+      const etag = `"media-${import_node_crypto32.default.createHash("sha1").update(`${item.id}:${stat4.size}:${Math.floor(stat4.mtimeMs)}:${asDownload ? "dl" : "in"}`).digest("hex")}"`;
       res.setHeader("ETag", etag);
       if (!req.headers.range && req.headers["if-none-match"] === etag) {
         res.status(304).end();
@@ -362963,7 +363063,7 @@ function createBotApiRouter(runtimeOrManager, options) {
 }
 
 // server/remoteRelayHub.ts
-var import_node_crypto32 = __toESM(require("node:crypto"), 1);
+var import_node_crypto33 = __toESM(require("node:crypto"), 1);
 var MAX_RELAY_BODY_BYTES = 8 * 1024 * 1024;
 var CHUNK_THRESHOLD_B64_CHARS = 52e4;
 var CHUNK_B64_SIZE = 44e4;
@@ -362979,7 +363079,7 @@ function normalizeHubHostId(raw) {
   return trimmed.toLowerCase();
 }
 function sha256Hex4(raw) {
-  return import_node_crypto32.default.createHash("sha256").update(raw, "utf8").digest("hex");
+  return import_node_crypto33.default.createHash("sha256").update(raw, "utf8").digest("hex");
 }
 function computeHubJwkFingerprint(jwk) {
   const canonical = `${jwk.kty || ""}|${jwk.crv || ""}|${jwk.x || ""}|${jwk.y || ""}`;
@@ -363002,13 +363102,13 @@ function toPublicHubEcJwk(jwk) {
 function verifyHubEcdsaSha256(jwk, payload, sigBase64Url) {
   if (!isValidHubP256Jwk(jwk) || !payload || !sigBase64Url) return false;
   try {
-    const publicKey = import_node_crypto32.default.createPublicKey({
+    const publicKey = import_node_crypto33.default.createPublicKey({
       key: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y },
       format: "jwk"
     });
     const sigBuf = Buffer.from(sigBase64Url, "base64url");
     if (sigBuf.length !== 64) return false;
-    return import_node_crypto32.default.verify(
+    return import_node_crypto33.default.verify(
       "sha256",
       Buffer.from(payload, "utf8"),
       { key: publicKey, dsaEncoding: "ieee-p1363" },
@@ -363023,7 +363123,7 @@ function timingSafeHexEqual3(a2, b) {
   const bufA = Buffer.from(a2, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
-  return import_node_crypto32.default.timingSafeEqual(bufA, bufB);
+  return import_node_crypto33.default.timingSafeEqual(bufA, bufB);
 }
 var HOP_BY_HOP_HEADERS = /* @__PURE__ */ new Set([
   "connection",
@@ -363075,7 +363175,7 @@ var RemoteRelayHub = class {
     this.expectedRegistrySecrets = /* @__PURE__ */ new Map();
     // optional hostId -> sha256(secret)
     this.boundHosts = /* @__PURE__ */ new Map();
-    this.tokenHmacSecret = import_node_crypto32.default.randomBytes(32);
+    this.tokenHmacSecret = import_node_crypto33.default.randomBytes(32);
     this.requireKnownHosts = Boolean(options?.requireKnownHosts);
     this.setupHostWss();
     this.setupClientWss();
@@ -363090,11 +363190,11 @@ var RemoteRelayHub = class {
         credentialVersion: record.credentialVersion,
         issuedAtMs: now,
         expiresAtMs,
-        jti: import_node_crypto32.default.randomUUID()
+        jti: import_node_crypto33.default.randomUUID()
       }),
       "utf8"
     ).toString("base64url");
-    const sig = import_node_crypto32.default.createHmac("sha256", this.tokenHmacSecret).update(payloadB64).digest("base64url");
+    const sig = import_node_crypto33.default.createHmac("sha256", this.tokenHmacSecret).update(payloadB64).digest("base64url");
     return {
       token: `cuy_tok.${payloadB64}.${sig}`,
       expiresAtMs
@@ -363105,7 +363205,7 @@ var RemoteRelayHub = class {
     const parts = rawToken.split(".");
     if (parts.length !== 3) return null;
     const [, payloadB64, sigB64] = parts;
-    const expectedSig = import_node_crypto32.default.createHmac("sha256", this.tokenHmacSecret).update(payloadB64).digest("base64url");
+    const expectedSig = import_node_crypto33.default.createHmac("sha256", this.tokenHmacSecret).update(payloadB64).digest("base64url");
     if (!timingSafeHexEqual3(sigB64, expectedSig)) return null;
     try {
       const claims = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
@@ -363403,7 +363503,7 @@ var RemoteRelayHub = class {
           ws.close(1013, "HOST_OFFLINE");
           return;
         }
-        const streamId = `wstr_${import_node_crypto32.default.randomBytes(8).toString("hex")}`;
+        const streamId = `wstr_${import_node_crypto33.default.randomBytes(8).toString("hex")}`;
         host.clientWsStreams.set(streamId, ws);
         host.socket.send(
           JSON.stringify({
@@ -363730,7 +363830,7 @@ var RemoteRelayHub = class {
     }
     const subPath = match2[2] || "/";
     const forwardPath = `${subPath}${parsed.search}`;
-    const reqId = `hr_${import_node_crypto32.default.randomBytes(8).toString("hex")}`;
+    const reqId = `hr_${import_node_crypto33.default.randomBytes(8).toString("hex")}`;
     const clientIp = String(req.socket?.remoteAddress ?? "remote");
     const bodyB64 = bodyBuf.toString("base64");
     const method = String(req.method ?? "GET").toUpperCase();
@@ -363833,7 +363933,7 @@ var RemoteRelayHub = class {
 };
 
 // server/remoteTunnelClient.ts
-var import_node_crypto33 = __toESM(require("node:crypto"), 1);
+var import_node_crypto34 = __toESM(require("node:crypto"), 1);
 var import_node_http3 = __toESM(require("node:http"), 1);
 var INITIAL_BACKOFF_MS = 1500;
 var MAX_BACKOFF_MS = 12e4;
@@ -363917,7 +364017,7 @@ var RemoteTunnelClient = class {
   buildConfigSignature() {
     const cfg = this.remoteManager.getInternalRelayConfig();
     const identity = this.remoteManager.getHostIdentityMaterial();
-    const secretDigest = cfg.relaySecret ? import_node_crypto33.default.createHash("sha256").update(cfg.relaySecret).digest("hex").slice(0, 12) : "";
+    const secretDigest = cfg.relaySecret ? import_node_crypto34.default.createHash("sha256").update(cfg.relaySecret).digest("hex").slice(0, 12) : "";
     return `${cfg.enabled}|${cfg.mode}|${cfg.relayUrl}|${cfg.hostId}|${cfg.hostLabel}|${identity.credentialVersion}|${identity.credentialFingerprint ?? ""}|${secretDigest}`;
   }
   syncWithConfig() {
@@ -364085,7 +364185,7 @@ var RemoteTunnelClient = class {
     let message = "Kredensial host baru dibuat di perangkat dan akan disinkronkan saat tunnel terhubung.";
     try {
       const timestamp = Date.now();
-      const nonce = import_node_crypto33.default.randomBytes(12).toString("hex");
+      const nonce = import_node_crypto34.default.randomBytes(12).toString("hex");
       const proof = this.remoteManager.rotateHostCredentialsWithProof(timestamp, nonce);
       cfg = this.remoteManager.getInternalRelayConfig();
       if (cfg.enabled && cfg.mode === "RELAY_TUNNEL" && cfg.relayUrl && this.networkOnline && proof.oldSignature) {
@@ -364313,7 +364413,7 @@ var RemoteTunnelClient = class {
     }
     const provisionUrl = toRelayApiUrl(cfg.relayUrl, "/api/relay/provision", validHostId);
     const ts = Date.now();
-    const nonce = import_node_crypto33.default.randomBytes(12).toString("hex");
+    const nonce = import_node_crypto34.default.randomBytes(12).toString("hex");
     const signature = this.remoteManager.signHostAuthPayload(`provision:${validHostId}:${ts}:${nonce}`);
     if (!signature) {
       this.permanentAuthError = "SIGNING_FAILED";
@@ -364485,7 +364585,7 @@ var RemoteTunnelClient = class {
     this.teardownSocketOnly();
     const attemptSeq = ++this.connectAttemptSeq;
     const wsTs = Date.now();
-    const wsNonce = import_node_crypto33.default.randomBytes(12).toString("hex");
+    const wsNonce = import_node_crypto34.default.randomBytes(12).toString("hex");
     const wsSig = this.remoteManager.signHostAuthPayload(`ws:${cfg.hostId}:${wsTs}:${wsNonce}`);
     const isCanonicalWorker = cfg.relayUrl.replace(/\/+$/, "") === CANONICAL_REMOTE_RELAY_URL;
     const wsHeaders = {
@@ -365147,7 +365247,7 @@ async function startCuyaraServer(options) {
     `[CUYARA-SELFCHECK] RemoteControlManager registered (enabled=${String(remoteRelayCfg.enabled)}, proxy=${remoteTunnelPub.remoteDashboardUrl || "default"}, hostId=${remoteRelayCfg.hostId ? "set" : "auto"})`
   );
   const remoteRelayHub = process.env.CUYARA_REMOTE_RELAY_HUB === "0" ? null : new RemoteRelayHub();
-  const internalRemoteTunnelSecret = import_node_crypto34.default.randomBytes(24).toString("hex");
+  const internalRemoteTunnelSecret = import_node_crypto35.default.randomBytes(24).toString("hex");
   const runtime = multiBotManager.getDefaultRuntime();
   const runtimeIntelligence = multiBotManager.getRuntimeIntelligence();
   runtimeIntelligence.setHooks({
@@ -365719,7 +365819,7 @@ async function startCuyaraServer(options) {
     const tunnelHdrBuf = Buffer.from(tunnelHdr, "utf8");
     const tunnelSecBuf = Buffer.from(internalRemoteTunnelSecret, "utf8");
     const isVerifiedTunneledWs = Boolean(
-      tunnelHdr && isLoopbackIp(request.socket?.remoteAddress) && tunnelHdrBuf.length === tunnelSecBuf.length && import_node_crypto34.default.timingSafeEqual(tunnelHdrBuf, tunnelSecBuf)
+      tunnelHdr && isLoopbackIp(request.socket?.remoteAddress) && tunnelHdrBuf.length === tunnelSecBuf.length && import_node_crypto35.default.timingSafeEqual(tunnelHdrBuf, tunnelSecBuf)
     );
     const wsSecFetchSite = typeof request.headers["sec-fetch-site"] === "string" ? request.headers["sec-fetch-site"].trim().toLowerCase() : "";
     if (wsSecFetchSite === "cross-site") {
@@ -365812,7 +365912,7 @@ async function startCuyaraServer(options) {
       const candidate = headerToken || queryToken;
       const bufA = Buffer.from(candidate, "utf8");
       const bufB = Buffer.from(expectedLocalToken, "utf8");
-      if (!candidate || bufA.length !== bufB.length || !import_node_crypto34.default.timingSafeEqual(bufA, bufB)) {
+      if (!candidate || bufA.length !== bufB.length || !import_node_crypto35.default.timingSafeEqual(bufA, bufB)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;

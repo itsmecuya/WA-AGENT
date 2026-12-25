@@ -451,6 +451,13 @@ test('FIX-007 Part B & C: Android Gradle, Manifest, and CI workflow preserve SDK
   assert.match(androidGitignore, /debug-keystore\.properties/);
 });
 
+test('Android packaged web entry uses LF line endings for clean cross-platform diffs', () => {
+  const webIndex = fs.readFileSync(
+    path.join(process.cwd(), 'android', 'app', 'src', 'main', 'assets', 'web', 'index.html')
+  );
+  assert.equal(webIndex.includes(0x0d), false);
+});
+
 test('FIX-009 Task G: Release signing fails fast when missing, keeps Debug independent, blocks secret leakage into assets/Git, and ships custody docs', () => {
   const rootDir = process.cwd();
   const appGradle = fs.readFileSync(path.join(rootDir, 'android', 'app', 'build.gradle.kts'), 'utf8');

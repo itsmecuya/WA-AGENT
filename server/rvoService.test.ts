@@ -316,9 +316,11 @@ test('RVO unwraps all required WhatsApp wrapper variants and preserves verbatim 
   for (const tc of cases) {
     const info = unwrapViewOnceMessage(tc.message);
     assert.equal(info.isViewOnce, true, tc.name);
+    assert.equal(info.viewOnceClassification, 'VIEW_ONCE_DETECTED', tc.name);
     assert.equal(info.kind, tc.expectKind, tc.name);
     assert.equal(info.caption, tc.expectCaption, tc.name);
     assert.equal(info.hasMediaPayload, true, tc.name);
+    assert.equal(info.mediaPayloadAvailability, 'MEDIA_PAYLOAD_AVAILABLE', tc.name);
     assert.equal(hasViewOnceContainerOrFlag(tc.message), true, tc.name);
   }
 
@@ -331,6 +333,36 @@ test('RVO unwraps all required WhatsApp wrapper variants and preserves verbatim 
     hasViewOnceContainerOrFlag({ conversation: 'Halo story teks' }),
     false
   );
+  assert.equal(
+    unwrapViewOnceMessage({ imageMessage: { mimetype: 'image/jpeg', url: 'https://example.test/media' } })
+      .viewOnceClassification,
+    'VIEW_ONCE_NOT_DETECTED'
+  );
+  for (const genericMedia of [
+    { imageMessage: { mimetype: 'image/jpeg', url: 'https://example.test/i' } },
+    { videoMessage: { mimetype: 'video/mp4', url: 'https://example.test/v' } },
+    { audioMessage: { mimetype: 'audio/ogg', url: 'https://example.test/a' } },
+  ]) {
+    assert.equal(unwrapViewOnceMessage(genericMedia).viewOnceClassification, 'VIEW_ONCE_NOT_DETECTED');
+  }
+  assert.equal(
+    unwrapViewOnceMessage({ ephemeralMessage: { message: { viewOnceMessageV2: { message: { imageMessage: {} } } } } })
+      .viewOnceClassification,
+    'VIEW_ONCE_DETECTED'
+  );
+  assert.equal(
+    unwrapViewOnceMessage({ viewOnceMessageV2: { malformed: true } } as any)
+      .viewOnceClassification,
+    'VIEW_ONCE_CLASSIFICATION_UNKNOWN'
+  );
+  assert.equal(
+    unwrapViewOnceMessage({ imageMessage: { mimetype: 'image/jpeg' } }).mediaPayloadAvailability,
+    'MEDIA_PAYLOAD_UNAVAILABLE'
+  );
+  assert.equal(unwrapViewOnceMessage(null).viewOnceClassification, 'VIEW_ONCE_CLASSIFICATION_UNKNOWN');
+  let deep = { imageMessage: {} } as any;
+  for (let i = 0; i < 14; i += 1) deep = { ephemeralMessage: { message: deep } };
+  assert.equal(unwrapViewOnceMessage(deep).viewOnceClassification, 'VIEW_ONCE_CLASSIFICATION_UNKNOWN');
 
   // Outgoing payload omits caption when absent (no "undefined" or "null") and never sets viewOnce
   const noCapPayload = buildRvoMediaPayload({

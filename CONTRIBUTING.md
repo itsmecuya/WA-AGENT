@@ -23,8 +23,8 @@ By submitting a pull request, patch, documentation edit, or suggestion to CUYARA
 3. **Preserve Security Controls:** Do not weaken fail-closed auth, Owner PIN/Keystore checks, Origin/CSRF validation, RBAC scope enforcement, or SSRF guards.
 4. **Verification Gate:** Run and report exact outcomes for:
    ```bash
-   npm run lint
-   npm run build
-   npx tsx --test --test-concurrency=1 src/core/*.test.ts server/*.test.ts
+   bun run lint
+   bun run build
+   bunx tsx --test --test-concurrency=1 src/core/*.test.ts server/*.test.ts
    ```
-   (And run `npm run bundle:android-assets` when modifying `server/`, `src/`, `plugins/`, or `docs/`.)
+   (And run `bun run bundle:android-assets` when modifying `server/`, `src/`, `plugins/`, or `docs/`.)

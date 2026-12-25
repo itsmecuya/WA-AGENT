@@ -1,1 +1,0 @@
-import{t}from"./createLucideIcon-B9T0TB7y.js";var e=t(`chevron-down`,[[`path`,{d:`m6 9 6 6 6-6`,key:`qrunsl`}]]);export{e as t};

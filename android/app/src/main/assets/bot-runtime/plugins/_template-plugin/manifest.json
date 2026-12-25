@@ -1,8 +1,15 @@
 {
+  "manifestVersion": 1,
   "id": "template-starter",
   "name": "Template Starter Plugin",
   "displayName": "CUYARA Template Starter Plugin",
   "version": "1.0.0",
+  "waAgentApiVersion": "1.0.0",
+  "provenance": {
+    "source": "local-template",
+    "publisher": "WA-AGENT",
+    "sourceVersion": "1.0.0"
+  },
   "description": "Template resmi siap pakai untuk membuat plugin baru di folder plugins/<plugin-id>/",
   "author": "Community Developer",
   "developer": "Community Developer",
@@ -23,5 +30,6 @@
     }
   },
   "entry": "index.js",
+  "activation": "disabled",
   "requiresRestart": false
 }

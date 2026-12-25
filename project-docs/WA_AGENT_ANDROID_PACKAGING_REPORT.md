@@ -7,6 +7,8 @@
 **Target ABI / SDK:** `arm64-v8a` · `minSdk 26` · `compileSdk 36` · `targetSdk 36`  
 **Overall Packaging Status:** **PASS (assets & validation)** · **Debug APK Build: `NOT RUN`** (JDK/Gradle/Android SDK unavailable)
 
+> Historical snapshot from 2026-12-24. The debug APK was subsequently built successfully with the local Android SDK. Current bundle and packaging verification is recorded in `project-docs/WA_AGENT_FINAL_PRERELEASE_REVIEW.md`.
+
 ---
 
 ## 1. Fixes Applied
