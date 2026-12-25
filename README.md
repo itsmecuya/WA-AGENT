@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # WA AGENT
 
 On-device Android WhatsApp Bot automation platform (`wa.agent.cuya`, v1.0.0 Build 1).
@@ -47,3 +48,7 @@ bun run dev       # Start Express + Vite dev server on port 3000
 bun run build     # Build frontend bundle into dist/
 bun run lint      # Type-check with tsc --noEmit
 ```
+=======
+# WA-AGENT
+On Proses Whatsapp Agent/BOT Automatitasi 
+>>>>>>> 3ab6bd4b3e386f189c6ee0ecd64f7ecb62ea19a2
